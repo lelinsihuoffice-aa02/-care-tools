@@ -3193,8 +3193,8 @@ const Q_ALIAS = { 祥賀: '平安', 紅十字: '紅十字會' };
 const qUnit = u => Q_ALIAS[u] || u;
 const qMerge = o => { if (!o) return o; const r = {}; for (const [k, v] of Object.entries(o)) { const u = qUnit(k); r[u] = (r[u] || 0) + (+v || 0); } return r; };
 const qShortUnits = (e, c, db) => caseUnits(e, c, (raw, k) => unitShort(db.resolveUnit(raw), k, db.units));
-// 新案的服務：當月總表寫的為主，當月沒寫的服務改看個案資料（總表最新）上的（很多新案開案當月單位還沒填，之後才補）
-const qNewUnits = (e, c, db, sh = true) => { const f = sh ? (x, y) => qShortUnits(x, y, db) : (x, y) => caseUnits(x, y, raw => db.resolveUnit(raw)); const cur = f(null, c), m = f(e, c); for (const k of Object.keys(m)) if (m[k] === '（未填單位）' && cur[k] && cur[k] !== '（未填單位）') delete m[k]; return { ...cur, ...m }; };
+// 新案的服務：只看那個月的資料（七月歸七月、八月歸八月，後來改的服務不會算回以前的月份）
+const qNewUnits = (e, c, db, sh = true) => sh ? qShortUnits(e, c, db) : caseUnits(e, c, raw => db.resolveUnit(raw));
 const qDeptOf = us => Object.fromEntries(QDEPTS.map(([n, ks]) => [n, ks.some(k => isLelin(us[k])) ? 1 : 0]));
 // 一個月（系統算）：只算當月新案；轉介樂臨各部門＝新案用到樂臨那個部門；轉介友單位＝新案的居家服務單位
 function quarterMonth(mk, db) {
@@ -3861,9 +3861,10 @@ function CaseEditor({ db, month, user, id, onClose, refresh, draft }) {
       if (!curId || Object.keys(cp).length || caseNo !== orig.caseNo) cid = await call('m', 'data:saveCase', { id: curId || undefined, caseNo: caseNo.trim(), d: JSON.stringify(curId ? cp : c), by: user });
       const ep = diff(evOrig || {}, ev);
       // 個案的服務單位改了 → 這個月的資料也一起改（統計、派案統計看的是這個月的資料）
-      if (evOrig) {
-        const caseNewer = cp.services || (em >= SYSTEM_FROM && em >= (c.importMonth || ''));
-        const sync = {}; if (caseNewer) for (const k of CATS.map(x => x.key)) { const a = String((c.services || {})[k] || ''), b = String((evOrig.services || {})[k] || ''); if (a !== b) sync[k] = a; }
+      // 新增的個案、或這個月還沒有存過服務 → 也把目前的服務存成這個月的資料（之後改別的月份才不會回頭影響這個月）
+      {
+        const caseNewer = !evOrig || !Object.keys((evOrig || {}).services || {}).length || cp.services || (em >= SYSTEM_FROM && em >= (c.importMonth || ''));
+        const sync = {}; if (caseNewer) for (const k of CATS.map(x => x.key)) { const a = String((c.services || {})[k] || ''), b = String(((evOrig || {}).services || {})[k] || ''); if (a !== b) sync[k] = a; }
         if (Object.keys(sync).length) ep.services = { ...(ep.services || {}), ...sync };
       }
       if (Object.keys(ep).length) await call('m', 'data:patchEvent', { caseId: cid, month: em, patch: JSON.stringify(ep), by: user });
@@ -5099,7 +5100,7 @@ function QNewDetail({ db, D, list, onOpen }) {
   return html`<div class="qnd">
     <div class="qnd-bar"><div class="trigbar" style="margin:0">${Object.keys(F).map(k => html`<button class=${f === k ? 'on' : ''} onClick=${() => setF(k)}>${k}<b>${list.filter(F[k]).length}</b></button>`)}</div>
       <input class="inp" style="width:180px" placeholder="搜尋姓名或個案編號" value=${q} onInput=${e => setQ(e.target.value)} />
-      <span class="sub">綠色＝算進樂臨那個部門；灰色＝有填單位但不是樂臨。開案當月總表沒寫的服務，改看個案資料目前填的。</span></div>
+      <span class="sub">綠色＝算進樂臨那個部門；灰色＝有填單位但不是樂臨。只看開案那個月的總表（後來才補的服務不算回去）。</span></div>
     ${!shown.length && html`<div class="sub" style="padding:12px 4px">沒有符合的新案</div>`}
     ${months.map(mk => html`<div class="qnd-m"><div class="qnd-mh">${+mk.slice(5)}月<span>${shown.filter(x => x.mk === mk).length} 位新案</span></div>
       ${shown.filter(x => x.mk === mk).map(x => { const c = db.cases.get(x.id) || {}; return html`<div class=${'qnd-r' + (has(x) ? '' : ' none')}>
