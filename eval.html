@@ -837,10 +837,10 @@ const REPORTS = {
       { h: '逾3天未完成照會B單位原因', noB: 2, edit: 'referBLate', opts: OPTS.referBLate, need: r => r.k.toB > 3 },
       { h: '派案B單位機制', edit: 'dispatchMech', opts: OPTS.dispatchMech, fallback: r => r.noB === '僅輔具' ? '3.唯一提供單位' : mechToOpt(bMechOf(r.c)), hint: '沒填時帶入個案服務單位的指定／輪派；僅輔具帶入「3.唯一提供單位」' },
       { h: 'B單位第一次提供服務日期', noB: 1, bf: 1, edit: 'bFirst', type: 'date', allowText: 1, fallback: r => r.bFirstAuto, hint: '沒填時帶入總表的「B單位第一次提供服務日期（居服進場）」；還沒服務可以直接打「尚未提供服務」，匯出時寫在這一格' },
-      { h: '服務連結時效(工作天)', mk: 'dispatch.link', num: 1, noB: 1, bf: 1, v: r => r.k.link, hint: '照會B單位→B單位首次服務', bad: r => r.k.link > 6 ? '逾期（超過3+3天）' : r.k.link < 0 ? '日期順序錯誤' : '' },
-      { h: 'B單位逾3+3天未提供服務原因', noB: 2, edit: 'bLate', opts: OPTS.bLate, need: r => r.k.link > 6 },
-      { h: '服務逾期追蹤日期', noB: 2, edit: 'followDate', type: 'date', need: r => r.k.link > 6 },
-      { h: '服務逾期追蹤結果', noB: 2, edit: 'followResult', need: r => r.k.link > 6 },
+      { h: '服務連結時效(工作天)', mk: 'dispatch.link', num: 1, noB: 1, bf: 1, v: r => r.k.link, hint: '照會B單位→B單位首次服務，已扣掉前 3 天緩衝期', bad: r => r.k.link > 3 ? '逾期（超過3+3天）' : r.k.link < 0 ? '日期順序錯誤' : '' },
+      { h: 'B單位逾3+3天未提供服務原因', noB: 2, edit: 'bLate', opts: OPTS.bLate, need: r => r.k.link > 3 },
+      { h: '服務逾期追蹤日期', noB: 2, edit: 'followDate', type: 'date', need: r => r.k.link > 3 },
+      { h: '服務逾期追蹤結果', noB: 2, edit: 'followResult', need: r => r.k.link > 3 },
       { h: '照專派貴單位的機制', edit: 'assignMech', opts: OPTS.assignMech, fallback: r => mechToOpt(r.c.aMech), hint: '沒填時帶入個案的 A單位指定／輪派' },
     ],
     calc: (r, H, ctx) => ({
@@ -852,11 +852,13 @@ const REPORTS = {
       refA: daysBy(ctx.mode('dispatch.refA'), r.e.assess, r.e.referA, H),
       toB: daysBy(ctx.mode('dispatch.toB'), r.e.approve, r.e.referB, H),
       // B單位第一次提供服務日期寫的是文字（例：尚未提供服務）→ 還沒有日期，服務連結時效不算
-      link: (v => parseDate(v) ? daysBy(ctx.mode('dispatch.link'), r.e.referB, v, H) : null)(r.e.bFirst || r.bFirstAuto),
+      // 服務連結時效：扣掉前 3 天緩衝期（3+3 的前 3 天不算；3 天內就服務的算 0），超過 3 就是逾期
+      link: (v => { if (!parseDate(v)) return null; const d = daysBy(ctx.mode('dispatch.link'), r.e.referB, v, H); return d === null || d < 0 ? d : Math.max(0, d - 3); })(r.e.bFirst || r.bFirstAuto),
     }),
     summary: (rows, U) => [
       ['訪案及計畫擬定3天內完成率', rate(rows, r => r.k.plan, x => x <= 3)],
       [`個管照會B單位平均天數（${U('dispatch.toB')}）`, avg(rows, r => r.k.toB)],
+      [`服務連結平均天數（${U('dispatch.link')}，扣前3天）`, avg(rows.filter(r => !r.noB && r.k.link !== null && r.k.link >= 0), r => r.k.link)],
     ],
   },
   discharge: {
@@ -2764,12 +2766,12 @@ function aMonthReport(month, db) {
   // 2. 簽審逾期：派案時效名冊「訪案及計畫擬定」逾3天的件數；原因照名冊填的「逾3天未完成計畫擬定原因」
   const late = rows.filter(r => r.k.plan > 3), planWhy = OPTS.planLate.map(() => 0);
   for (const r of late) { const i = pickReason(r.e.planLate, OPTS.planLate); if (i >= 0) planWhy[i]++; }
-  // 4. A照會服務單位後第1次服務輸送平均時效（BA碼）：服務連結時效扣掉前 3 天緩衝期（3+3 的前 3 天不算；3 天內就服務的算 0）再平均
-  const links = rows.filter(r => !r.noB && r.k.link !== null && r.k.link >= 0).map(r => Math.max(0, r.k.link - 3));
+  // 4. A照會服務單位後第1次服務輸送平均時效（BA碼）：服務連結時效（已扣前 3 天緩衝期）的平均
+  const links = rows.filter(r => !r.noB && r.k.link !== null && r.k.link >= 0).map(r => r.k.link);   // 名冊的服務連結時效已經扣掉前 3 天緩衝期
   const linkAvg = links.length ? links.reduce((a, b) => a + b, 0) / links.length : null;
   // 5. B單位逾3+3天未提供服務原因
   const bWhy = OPTS.bLate.map(() => 0);
-  for (const r of rows) if (r.k.link > 6) { const i = pickReason(r.e.bLate, OPTS.bLate); if (i >= 0) bWhy[i]++; }
+  for (const r of rows) if (r.k.link > 3) { const i = pickReason(r.e.bLate, OPTS.bLate); if (i >= 0) bWhy[i]++; }
   // 派案B單位機制：單一輔具申請、未核定服務項目、輪派、其他＝依據個案意願
   const mech = { 意願: 0, 輪派: 0, 輔具: 0, 未核定: 0 }, svc = {}, prof = [];
   for (const e of evs) {
@@ -2968,7 +2970,7 @@ const DASH_METRICS = [
   { k: 'dv', rpt: 'discharge', col: '出院至訪視(工作天)', max: 3, label: '出備：出院→個管訪視 3 日內', short: '出院→訪視' },
   { k: 'va', rpt: 'discharge', col: '訪視至計畫通過(日曆天)', max: 3, label: '出備：訪視→計畫通過 3 日內', short: '訪視→計畫通過' },
   { k: 'toB', rpt: 'dispatch', col: '個管照會B單位(工作天)', max: 3, label: '照專簽審→照會B單位 3 日內', short: '簽審→照會B' },
-  { k: 'link', rpt: 'dispatch', col: '服務連結時效(工作天)', max: 6, label: '照會B單位→B單位首次服務（3+3 日內）', short: '照會B→首次服務' },
+  { k: 'link', rpt: 'dispatch', col: '服務連結時效(工作天)', max: 3, label: '照會B單位→B單位首次服務（扣前 3 天緩衝後 3 日內）', short: '照會B→首次服務' },
   { k: 'aa01', rpt: 'aa01', col: '初複評與AA01時間', max: 6, label: 'AA01：初（複）評→AA01 ≤ 6 個月', short: 'AA01≤6個月' },
 ];
 const numOf = v => { const m = String(v ?? '').match(/-?\d+(\.\d+)?/); return m ? +m[0] : null; };
@@ -3007,7 +3009,7 @@ function monthTimeliness(mk, db) {
 // 逾期原因：名冊上填的原因欄（派案時效、出備、AA01）
 const DASH_REASONS = [
   ['dispatch', 'planLate', '計畫擬定逾期', r => r.k.plan > 3], ['dispatch', 'referBLate', '照會B單位逾期', r => r.k.toB > 3],
-  ['dispatch', 'bLate', 'B單位逾3+3天未服務', r => r.k.link > 6], ['discharge', 'dcLate', '出備：訪視逾期', r => r.k.dv > 3],
+  ['dispatch', 'bLate', 'B單位逾3+3天未服務', r => r.k.link > 3], ['discharge', 'dcLate', '出備：訪視逾期', r => r.k.dv > 3],
   ['discharge', 'dcApproveLate', '出備：計畫通過逾期', r => r.k.va > 3], ['aa01', 'aa01Reason', 'AA01滿7個月以上', r => r.k.over],
 ];
 function overdueRows(mk, db) {
