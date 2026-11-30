@@ -412,6 +412,16 @@ textarea.inp.codes{width:100%;resize:vertical;field-sizing:content;min-height:38
 .qtag i{font-style:normal;font-size:11px;background:#fff;border-radius:999px;padding:1px 7px;color:#8a8072}
 .qtag.on{background:#dff0e8;color:#17604b;font-weight:600}.qtag.on i{color:#1f8a70}
 @media(max-width:700px){.qnd-r{flex-direction:column;align-items:flex-start;gap:6px}.qnd-who{min-width:0}}
+.qcl-groups{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}@media(max-width:900px){.qcl-groups{grid-template-columns:repeat(2,1fr)}}
+.qcl-g{background:#faf7f1;border-radius:12px;padding:10px 12px}.qcl-gh{display:flex;justify-content:space-between;font-weight:700;color:#3d3a35;border-bottom:1px solid #ece4d6;padding-bottom:6px;margin-bottom:6px}.qcl-gh b{color:#1f8a70}
+.qcl-p{display:flex;align-items:baseline;gap:8px;padding:4px 2px;cursor:pointer;border-radius:6px}.qcl-p:hover{background:#fff}.qcl-p span{font-size:12px;color:var(--sub)}.qcl-p em{font-style:normal;font-size:11px;color:#a0662a;margin-left:auto}
+.tchart .tb{transform-box:fill-box;transform-origin:50% 100%;transition:transform .22s cubic-bezier(.34,1.56,.64,1)}
+.tch-halo{transform-box:fill-box;transform-origin:center;animation:tchHalo 1.1s ease-out infinite;pointer-events:none}
+@keyframes tchHalo{from{transform:scale(1);opacity:.45}to{transform:scale(2.6);opacity:0}}
+.tch-bub{animation:tchBub .18s ease-out}@keyframes tchBub{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.dn-s{transform-origin:90px 90px;transition:transform .22s cubic-bezier(.34,1.56,.64,1),opacity .15s,filter .2s;cursor:default}
+.dn-leg div{cursor:default;border-radius:8px;padding:2px 6px;transition:background .15s}.dn-leg div.on{background:#eef7f3}
+@media (prefers-reduced-motion:reduce){.tchart .tb,.dn-s{transition:none}.tch-halo{animation:none}}
 </style>
 </head>
 <body>
@@ -2754,8 +2764,8 @@ function aMonthReport(month, db) {
   // 2. 簽審逾期：派案時效名冊「訪案及計畫擬定」逾3天的件數；原因照名冊填的「逾3天未完成計畫擬定原因」
   const late = rows.filter(r => r.k.plan > 3), planWhy = OPTS.planLate.map(() => 0);
   for (const r of late) { const i = pickReason(r.e.planLate, OPTS.planLate); if (i >= 0) planWhy[i]++; }
-  // 4. A照會服務單位後第1次服務輸送平均時效（BA碼）：服務連結時效的平均
-  const links = rows.filter(r => !r.noB && r.k.link !== null && r.k.link >= 0).map(r => r.k.link);
+  // 4. A照會服務單位後第1次服務輸送平均時效（BA碼）：服務連結時效扣掉前 3 天緩衝期（3+3 的前 3 天不算；3 天內就服務的算 0）再平均
+  const links = rows.filter(r => !r.noB && r.k.link !== null && r.k.link >= 0).map(r => Math.max(0, r.k.link - 3));
   const linkAvg = links.length ? links.reduce((a, b) => a + b, 0) / links.length : null;
   // 5. B單位逾3+3天未提供服務原因
   const bWhy = OPTS.bLate.map(() => 0);
@@ -4780,11 +4790,33 @@ function BillRunView({ db, month, user, refresh, picker }) {
 // ================= 每月核銷（季報需要資料） =================
 // 每月跑完核銷，把核銷系統的最終清冊匯進來 → 算 AA01、AA02-400、AA02-360 人次和金額；匯出跟「115年每月核銷」工作表一樣（含折線圖）
 // 季報用的小圖（SVG）：line＝折線（看趨勢），stack＝堆疊長條（各類人數＋上面標總數）；一個 y 軸，滑過看當月數字
+// 圖表捲進畫面（露出 35%）才播動畫；同一張圖只播一次（重新整理資料不會再播）
+function useEnterOnce(ref, play, ready) {
+  const done = useRef(false);
+  useEffect(() => {
+    const el = ref.current; if (!el || done.current || !ready) return;
+    const svg = el.querySelector('svg'); if (svg) svg.style.opacity = 0;
+    const go = () => { if (done.current) return; done.current = true; if (svg) svg.style.opacity = 1; try { play(el); } catch (e) { console.error(e); } };
+    if (typeof IntersectionObserver === 'undefined') { go(); return; }
+    const ob = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { ob.disconnect(); go(); } }, { threshold: 0.35 });
+    ob.observe(el); return () => ob.disconnect();
+  }, [ready]);
+}
+const POP = 'cubic-bezier(.34,1.56,.64,1)';
 // group＝並排長條（同一類別各期並排，看成長）
 function TrendChart({ labels, series, fmt = v => v, title, h = 240, stack: stack0 = false, group = false, totalName = '總人數', onPick, pickHint }) {
   const stack = stack0 || group;
   const [hi, setHi] = useState(-1), box = useRef(null), [W, setW] = useState(760);
   const all = series.flatMap(s => s.values.filter(v => v !== null && v !== undefined)), has = all.length > 0, gid = useMemo(() => 'g' + Math.random().toString(36).slice(2, 8), []);
+  // 活潑動畫：長條一個一個彈出來；折線點一個一個冒出來再連成線
+  useEnterOnce(box, el => {
+    el.querySelectorAll('.tb').forEach((g, i) => g.animate([{ transform: 'scaleY(0)' }, { transform: 'scaleY(1.08)', offset: .7 }, { transform: 'scaleY(1)' }], { duration: 650, delay: i * 80, easing: POP, fill: 'backwards' }));
+    const dots = el.querySelectorAll('.td'), n = dots.length;
+    dots.forEach((c, i) => c.animate([{ transform: 'scale(0)' }, { transform: 'scale(1.7)', offset: .6 }, { transform: 'scale(1)' }], { duration: 420, delay: i * 110, easing: 'ease-out', fill: 'backwards' }));
+    el.querySelectorAll('.tv').forEach((t, i) => t.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 300, delay: i * 110 + 150, fill: 'backwards' }));
+    el.querySelectorAll('.tl').forEach(p => { const L = p.getTotalLength(); p.style.strokeDasharray = L; p.animate([{ strokeDashoffset: L }, { strokeDashoffset: 0 }], { duration: 900, delay: n * 110, easing: 'ease-out', fill: 'backwards' }).onfinish = () => { p.style.strokeDasharray = ''; }; });
+    el.querySelectorAll('.ta').forEach(a => a.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, delay: n * 110 + 500, fill: 'backwards' }));
+  }, has);
   // 量容器寬度，字不會跟著放大縮小
   useEffect(() => { const el = box.current; if (!el) return; const f = () => setW(Math.max(300, Math.round(el.clientWidth))); f(); const ro = new ResizeObserver(f); ro.observe(el); return () => ro.disconnect(); }, [has]);
   if (!has) return html`<div class="tchart">${title && html`<div class="tch-t">${title}</div>`}<div class="sub" style="padding:12px 0">還沒有資料，匯入清冊或帶入舊檔後就會畫出來。</div></div>`;
@@ -4818,23 +4850,28 @@ function TrendChart({ labels, series, fmt = v => v, title, h = 240, stack: stack
       <svg viewBox=${`0 0 ${W} ${h}`} width=${W} height=${h} style="display:block;max-width:100%" role="img" aria-label=${title || '圖表'}>
         ${ticks.map(t => html`<g><line x1=${P.l} x2=${W - P.r} y1=${y(t)} y2=${y(t)} stroke=${t === 0 ? '#d9cfbf' : '#efe8dc'} stroke-width="1" stroke-dasharray=${t === 0 ? '' : '3 4'} /><text x=${P.l - 8} y=${y(t) + 4} text-anchor="end" class="tch-ax">${fmt(t)}</text></g>`)}
         ${labels.map((l, i) => html`<text x=${x(i)} y=${h - 8} text-anchor="middle" class="tch-ax">${l}</text>`)}
-        ${hi >= 0 && (stack ? html`<rect x=${P.l + slot * hi + 4} y=${P.t - 18} width=${slot - 8} height=${ih + 18} fill="#f6f1e8" rx="8" />` : html`<line x1=${x(hi)} x2=${x(hi)} y1=${P.t} y2=${P.t + ih} stroke="#b9ad99" stroke-width="1" stroke-dasharray="3 3" />`)}
+        ${hi >= 0 && (stack ? html`<rect x=${P.l + slot * hi + 4} y=${P.t - 18} width=${slot - 8} height=${ih + 18} fill="#f6f1e8" rx="8" />` : series.length > 1 && html`<line x1=${x(hi)} x2=${x(hi)} y1=${P.t} y2=${P.t + ih} stroke="#b9ad99" stroke-width="1" stroke-dasharray="3 3" />`)}
         ${group ? labels.map((_, i) => { const k = series.length, gw = Math.min(slot * 0.82, k * 30), bw2 = gw / k;
             return html`<g style=${`transition:opacity .15s;opacity:${hi >= 0 && hi !== i ? .45 : 1}`}>${series.map((s, j) => { const v = s.values[i]; if (v === null || v === undefined) return null; const x0 = x(i) - gw / 2 + j * bw2 + 1.5, w = Math.max(2, bw2 - 3), hh = Math.max(0, y(0) - y(v));
-              return html`<g>${hh > 0 && html`<path d=${topRound(x0, y(v), w, hh, 4)} fill=${s.color} />`}${!narrow && html`<text x=${x0 + w / 2} y=${y(v) - 5} text-anchor="middle" class="tch-ax" style="font-size:10px">${fmt(v)}</text>`}</g>`; })}</g>`; })
-          : stack ? bars.map((segs, i) => html`<g style=${`transition:opacity .15s;opacity:${hi >= 0 && hi !== i ? .45 : 1}`}>${segs.map((g, j) => j === segs.length - 1 ? html`<path d=${topRound(x(i) - bw / 2, g.y, bw, g.hgt, 6)} fill=${g.s.color} />` : html`<rect x=${x(i) - bw / 2} y=${g.y} width=${bw} height=${g.hgt} fill=${g.s.color} />`)}
+              return html`<g class="tb" style=${hi === i ? 'transform:scaleX(1.18)' : ''}>${hh > 0 && html`<path d=${topRound(x0, y(v), w, hh, 4)} fill=${s.color} />`}${!narrow && html`<text x=${x0 + w / 2} y=${y(v) - 5} text-anchor="middle" class="tch-ax" style="font-size:10px">${fmt(v)}</text>`}</g>`; })}</g>`; })
+          : stack ? bars.map((segs, i) => html`<g style=${`transition:opacity .15s;opacity:${hi >= 0 && hi !== i ? .45 : 1}`}><g class="tb" style=${hi === i ? 'transform:scaleX(1.35)' : ''}>${segs.map((g, j) => j === segs.length - 1 ? html`<path d=${topRound(x(i) - bw / 2, g.y, bw, g.hgt, 6)} fill=${g.s.color} />` : html`<rect x=${x(i) - bw / 2} y=${g.y} width=${bw} height=${g.hgt} fill=${g.s.color} />`)}</g>
             ${totals[i] !== null && html`<text x=${x(i)} y=${y(totals[i]) - 7} text-anchor="middle" class="tch-tot" style=${narrow ? 'font-size:9.5px' : ''}>${fmt(totals[i])}</text>`}</g>`)
           : html`<defs>${series.map((s, k) => html`<linearGradient id=${gid + k} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color=${s.color} stop-opacity=".22" /><stop offset="1" stop-color=${s.color} stop-opacity="0" /></linearGradient>`)}</defs>
-            ${series.length === 1 && html`<path d=${area(series[0].values)} fill=${`url(#${gid}0)`} />`}
-            ${series.map(s => html`<path d=${path(s.values)} fill="none" stroke=${s.color} stroke-width=${s.width || 2} stroke-linejoin="round" stroke-linecap="round" />`)}
-            ${series.map(s => s.values.map((v, i) => v === null || v === undefined ? null : html`<circle cx=${x(i)} cy=${y(v)} r=${hi === i ? 5.5 : 4} fill="#fff" stroke=${s.color} stroke-width="2.5" />`))}
-            ${series.length === 1 && !narrow && series[0].values.map((v, i) => v === null || v === undefined ? null : html`<text x=${x(i)} y=${y(v) - 10} text-anchor="middle" class="tch-tot">${fmt(v)}</text>`)}
+            <clipPath id=${gid + 'h'}><rect x="0" y="0" width=${hi >= 0 ? x(hi) + 1 : W} height=${h} /></clipPath>
+            ${hi >= 0 && html`<rect x=${P.l + slot * hi + 4} y=${P.t} width=${slot - 8} height=${ih} rx="10" fill="#eef7f3" />`}
+            ${series.length === 1 && html`<path class="ta" d=${area(series[0].values)} fill=${`url(#${gid}0)`} />`}
+            ${hi >= 0 && series.map(s => html`<path d=${path(s.values)} fill="none" stroke=${s.color} stroke-opacity=".25" stroke-width=${s.width || 2} stroke-linejoin="round" stroke-linecap="round" />`)}
+            ${series.map(s => html`<path class="tl" d=${path(s.values)} fill="none" stroke=${s.color} stroke-width=${(s.width || 2) + 0.5} stroke-linejoin="round" stroke-linecap="round" clip-path=${hi >= 0 ? `url(#${gid}h)` : ''} />`)}
+            ${hi >= 0 && series.length === 1 && series[0].values[hi] !== null && series[0].values[hi] !== undefined && html`<circle class="tch-halo" cx=${x(hi)} cy=${y(series[0].values[hi])} r="9" fill=${series[0].color} />`}
+            ${series.map(s => s.values.map((v, i) => v === null || v === undefined ? null : html`<circle class="td" cx=${x(i)} cy=${y(v)} r=${hi === i ? 7 : 4} fill=${hi === i ? s.color : '#fff'} stroke=${s.color} stroke-width="2.5" style="transform-box:fill-box;transform-origin:center;transition:r .15s" />`))}
+            ${series.length === 1 && !narrow && series[0].values.map((v, i) => v === null || v === undefined ? null : html`<text class="tv tch-tot" x=${x(i)} y=${y(v) - 10} text-anchor="middle" style=${hi >= 0 ? (i === hi ? 'opacity:0' : i > hi ? 'opacity:.35' : '') : ''}>${fmt(v)}</text>`)}
+            ${hi >= 0 && series.length === 1 && series[0].values[hi] !== null && series[0].values[hi] !== undefined && (() => { const v = series[0].values[hi], t = fmt(v), bw3 = t.length * 8.5 + 22, by = y(v) - 36; return html`<g class="tch-bub" style="pointer-events:none"><rect x=${x(hi) - bw3 / 2} y=${by - 14} width=${bw3} height="28" rx="14" fill=${series[0].color} /><path d=${`M${x(hi) - 6} ${by + 13}L${x(hi)} ${by + 20}L${x(hi) + 6} ${by + 13}Z`} fill=${series[0].color} /><text x=${x(hi)} y=${by + 5} text-anchor="middle" style="font-size:14px;font-weight:700;fill:#fff">${t}</text></g>`; })()}
             ${ends.map(e => html`<text x=${x(e.i) + 10} y=${e.yy + 4} class="tch-end">${series[e.k].name} ${fmt(series[e.k].values[e.i])}</text>`)}`}
         ${labels.map((_, i) => html`<rect x=${P.l + slot * i} y=${P.t - 18} width=${slot} height=${ih + 18} fill="transparent" style=${onPick ? 'cursor:pointer' : ''} onMouseEnter=${() => setHi(i)} onClick=${e => { setHi(i); if (!onPick) return;
           if (group) { const k = series.length, gw = Math.min(slot * 0.82, k * 30), bw2 = gw / k, sv = e.currentTarget.ownerSVGElement.getBoundingClientRect(), px = (e.clientX - sv.left) * (W / sv.width), j = Math.floor((px - (x(i) - gw / 2)) / bw2); onPick(i, j >= 0 && j < k ? j : null); }
           else onPick(i); }} />`)}
       </svg>
-      ${hi >= 0 && html`<div class="tch-tip" style=${`left:${tipX}%;${tipX > 60 ? 'transform:translateX(calc(-100% - 12px))' : 'transform:translateX(12px)'}`}><b>${labels[hi]}</b>
+      ${hi >= 0 && (stack || series.length > 1) && html`<div class="tch-tip" style=${`left:${tipX}%;${tipX > 60 ? 'transform:translateX(calc(-100% - 12px))' : 'transform:translateX(12px)'}`}><b>${labels[hi]}</b>
         ${series.map(s => html`<div><i style=${`background:${s.color}`}></i>${s.name}<span>${s.values[hi] === null || s.values[hi] === undefined ? '—' : fmt(s.values[hi])}</span></div>`)}
         ${stack && !group && series.length > 1 && html`<div class="tt-tot">${totalName}<span>${totals[hi] === null ? '—' : fmt(totals[hi])}</span></div>`}</div>`}
     </div></div>`;
@@ -4938,10 +4975,10 @@ function BillYearView({ db, month, user, refresh, picker, yearIn, embedded }) {
     </div>
     <div class="tch-grid" style="margin-top:14px">
       <${TrendChart} title=${`${yy}年每月核銷人數`} stack labels=${ms.map(k => +k + '月')} h=${280} series=${[
-        { name: 'AA01', color: '#2f6f5e', values: ms.map(k => data[k] ? data[k].a1 || 0 : null) },
-        { name: 'AA02-400', color: '#9cc7b4', values: ms.map(k => data[k] ? data[k].a400 || 0 : null) },
-        { name: 'AA02-360', color: '#d9a75f', values: ms.map(k => data[k] ? data[k].a360 || 0 : null) }]} />
-      <${TrendChart} title=${`${yy}年每月核銷金額`} labels=${ms.map(k => +k + '月')} h=${220} fmt=${v => money(v)} series=${[{ name: '金額', color: '#1f8a70', width: 2.5, values: ms.map(k => data[k] ? billAmtOf(data[k]) : null) }]} />
+        { name: 'AA01', color: '#2f8f78', values: ms.map(k => data[k] ? data[k].a1 || 0 : null) },
+        { name: 'AA02-400', color: '#68b69c', values: ms.map(k => data[k] ? data[k].a400 || 0 : null) },
+        { name: 'AA02-360', color: '#c6e9dd', values: ms.map(k => data[k] ? data[k].a360 || 0 : null) }]} />
+      <${TrendChart} title=${`${yy}年每月核銷金額`} labels=${ms.map(k => +k + '月')} h=${220} fmt=${v => money(v)} series=${[{ name: '金額', color: '#2f8f78', width: 2.5, values: ms.map(k => data[k] ? billAmtOf(data[k]) : null) }]} />
     </div>
   </div>`;
 }
@@ -5054,27 +5091,35 @@ async function exportQuarter(year, m1, m2, db, Q0) {
 // 季報圖表顏色（參考色票，固定順序）
 const Q_PAL = ['#3d7ab8', '#d48a1e', '#1f8a70', '#c2504a', '#8f5fa8', '#7a9a2e', '#c7708f'];   // 跟網站搭的大地色，已檢查色弱分得出來
 const Q_SEX = { 男: '#3d7ab8', 女: '#c7708f' };
-const Q_ONE = '#1f8a70';
-const Q_QCOL = ['#bfe0d3', '#7cc2a6', '#2f9a78', '#17604b'];   // 第一～四季：同一個綠色由淺到深（看得出先後）
+const Q_ONE = '#2f8f78';   // 薄荷綠（深）；中 #68b69c、淺 #c6e9dd
+const Q_QCOL = ['#c6e9dd', '#8fcab4', '#4fa58b', '#2a7a65'];   // 第一～四季：同一個綠色由淺到深（看得出先後）
 // 圖表上方的重點數字
 const QKpis = ({ items }) => html`<div class="qkpis">${items.filter(Boolean).map(([k, v, sub]) => html`<div><span>${k}</span><b>${v}</b>${sub && html`<em>${sub}</em>`}</div>`)}</div>`;
 // 環圈圖：樂臨 vs 友單位
 function QDonut({ title, parts }) {
+  const [hv, setHv] = useState(-1), box = useRef(null);
   const tot = parts.reduce((a, p) => a + p.v, 0), R = 70, r = 44, C = 90;
+  // 活潑動畫：轉一圈長出來；滑鼠移上去那一塊變大、加陰影
+  useEnterOnce(box, el => { const g = el.querySelector('.dn-g'); if (g) g.animate([{ transform: 'rotate(-180deg) scale(.4)', opacity: 0 }, { transform: 'rotate(0) scale(1)', opacity: 1 }], { duration: 900, easing: 'cubic-bezier(.34,1.4,.64,1)' }); }, tot > 0);
   let a0 = -Math.PI / 2;
   const arcs = tot ? parts.map(p => { const a1 = a0 + (p.v / tot) * Math.PI * 2, big = a1 - a0 > Math.PI ? 1 : 0, gap = parts.filter(x => x.v).length > 1 ? 0.012 : 0;
     const s0 = a0 + gap, s1 = a1 - gap, P = (rad, ang) => [C + rad * Math.cos(ang), C + rad * Math.sin(ang)];
     const [x0, y0] = P(R, s0), [x1, y1] = P(R, s1), [x2, y2] = P(r, s1), [x3, y3] = P(r, s0);
     const d = p.v === tot ? `M${C} ${C - R}A${R} ${R} 0 1 1 ${C - 0.01} ${C - R}L${C - 0.01} ${C - r}A${r} ${r} 0 1 0 ${C} ${C - r}Z` : `M${x0} ${y0}A${R} ${R} 0 ${big} 1 ${x1} ${y1}L${x2} ${y2}A${r} ${r} 0 ${big} 0 ${x3} ${y3}Z`;
     a0 = a1; return { ...p, d }; }) : [];
+  const cur = hv >= 0 ? parts[hv] : null;
   return html`<div class="tchart donut">${title && html`<div class="tch-t">${title}</div>`}
-    ${tot ? html`<div class="dn-row"><svg viewBox="0 0 180 180" width="180" height="180" role="img" aria-label=${title}>${arcs.map(a => html`<path d=${a.d} fill=${a.color}><title>${a.name} ${a.v}</title></path>`)}
-      <text x="90" y="86" text-anchor="middle" class="dn-n">${tot}</text><text x="90" y="104" text-anchor="middle" class="tch-ax">人</text></svg>
-      <div class="dn-leg">${parts.map(p => html`<div><i style=${`background:${p.color}`}></i>${p.name}<b>${p.v}</b><span>${(p.v / tot * 100).toFixed(1)}%</span></div>`)}</div></div>`
+    ${tot ? html`<div class="dn-row" ref=${box}><svg viewBox="0 0 180 180" width="180" height="180" role="img" aria-label=${title} style="overflow:visible"><g class="dn-g" style="transform-origin:90px 90px">${arcs.map((a, i) => html`<path d=${a.d} fill=${a.color} class="dn-s" style=${hv === i ? 'transform:scale(1.09);filter:drop-shadow(0 6px 10px rgba(0,0,0,.22))' : hv >= 0 ? 'opacity:.55' : ''} onMouseEnter=${() => setHv(i)} onMouseLeave=${() => setHv(-1)}><title>${a.name} ${a.v}</title></path>`)}</g>
+      <text x="90" y="86" text-anchor="middle" class="dn-n">${cur ? cur.v : tot}</text><text x="90" y="104" text-anchor="middle" class="tch-ax">${cur ? `${cur.name} ${(cur.v / tot * 100).toFixed(1)}%` : '人'}</text></svg>
+      <div class="dn-leg">${parts.map((p, i) => html`<div class=${hv === i ? 'on' : ''} onMouseEnter=${() => setHv(i)} onMouseLeave=${() => setHv(-1)}><i style=${`background:${p.color}`}></i>${p.name}<b>${p.v}</b><span>${(p.v / tot * 100).toFixed(1)}%</span></div>`)}</div></div>`
       : html`<div class="sub" style="padding:12px 0">還沒有資料</div>`}</div>`;
 }
 // 點圖表後列出個案（可以點名字打開個案資料）
-function QCaseList({ db, title, items, note, onClose, openCase }) {
+function QCaseList({ db, title, items, groups, note, onClose, openCase }) {
+  if (groups) return html`<div class="tchart qcl"><div class="qcl-h"><b>${title}</b><span class="sub">${groups.reduce((a, g) => a + g.items.length, 0)} 人次</span><span class="grow"></span><button class="btn light sm" onClick=${onClose}>關閉</button></div>
+    ${note && html`<div class="sub" style="margin:4px 0 8px">${note}</div>`}
+    <div class="qcl-groups">${groups.map(g => html`<div class="qcl-g"><div class="qcl-gh">${g.label}<b>${g.items.length} 人</b></div>
+      ${g.items.length ? g.items.map(x => { const c = db.cases.get(x.id) || {}; return html`<div class="qcl-p" onClick=${() => openCase(x.id)}><a class="numlink">${c.name || ''}</a><span>${c.caseNo || ''}</span><em>${x.mk ? +x.mk.slice(5) + '月' : ''}</em></div>`; }) : html`<div class="sub" style="font-size:12px;padding:4px 0">沒有</div>`}</div>`)}</div></div>`;
   return html`<div class="tchart qcl"><div class="qcl-h"><b>${title}</b><span class="sub">${items.length} 人</span><span class="grow"></span><button class="btn light sm" onClick=${onClose}>關閉</button></div>
     ${note && html`<div class="sub" style="margin:4px 0 8px">${note}</div>`}
     ${items.length ? html`<div class="tw" style="max-height:360px"><table class="grid qtab"><thead><tr><th>#</th><th>個案編號</th><th>姓名</th><th>月份</th><th>使用的單位</th></tr></thead><tbody>
@@ -5083,9 +5128,12 @@ function QCaseList({ db, title, items, note, onClose, openCase }) {
 }
 // 熱度表：列＝部門、欄＝月份，數字越多顏色越深；點格子看個案
 function QHeat({ title, rows, cols, val, onPick, hint }) {
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem('qHeatOpen') !== '0'; } catch { return true; } });
+  const tog = () => { const v = !open; setOpen(v); try { localStorage.setItem('qHeatOpen', v ? '1' : '0'); } catch { } };
   const max = Math.max(1, ...rows.flatMap(r => cols.map(c => +val(r, c) || 0)));
-  const bg = v => { if (!v) return '#faf7f1'; const t = 0.18 + 0.82 * (v / max); return `rgba(31,138,112,${t.toFixed(2)})`; };
-  return html`<div class="tchart">${title && html`<div class="tch-t">${title}</div>`}${hint && html`<div class="sub" style="font-size:12px;margin:-2px 0 6px">${hint}</div>`}
+  if (!open) return html`<div class="tchart"><div class="qcl-h"><div class="tch-t" style="margin:0">${title}</div><span class="grow"></span><button class="btn light sm" onClick=${tog}>展開 ▾</button></div></div>`;
+  const bg = v => { if (!v) return '#faf7f1'; const t = 0.18 + 0.82 * (v / max); return `rgba(47,143,120,${t.toFixed(2)})`; };
+  return html`<div class="tchart"><div class="qcl-h"><div class="tch-t" style="margin:0">${title}</div><span class="grow"></span><button class="btn light sm" onClick=${tog}>收起 ▴</button></div>${hint && html`<div class="sub" style="font-size:12px;margin:0 0 6px">${hint}</div>`}
     <div class="tw"><table class="qheat"><thead><tr><th></th>${cols.map(c => html`<th>${c.label}</th>`)}<th>合計</th></tr></thead><tbody>
       ${rows.map(r => { const tot = cols.reduce((a, c) => a + (+val(r, c) || 0), 0); return html`<tr><th>${r}</th>${cols.map(c => { const v = val(r, c); return html`<td style=${`background:${bg(+v || 0)};color:${(+v || 0) / max > 0.55 ? '#fff' : '#3d3a35'}`} class=${v === null || v === undefined ? 'na' : onPick && +v ? 'pk' : ''} title=${`${r} ${c.label}：${v ?? '—'}`} onClick=${() => onPick && +v && onPick(r, c)}>${v === null || v === undefined ? '' : v || ''}</td>`; })}<td class="tot">${tot}</td></tr>`; })}
       <tr class="sum"><th>合計</th>${cols.map(c => { const has = rows.some(r => val(r, c) !== null && val(r, c) !== undefined); return html`<td>${has ? rows.reduce((a, r) => a + (+val(r, c) || 0), 0) : ''}</td>`; })}<td class="tot">${rows.reduce((a, r) => a + cols.reduce((b, c) => b + (+val(r, c) || 0), 0), 0)}</td></tr></tbody></table></div></div>`;
@@ -5175,12 +5223,13 @@ function QuarterView({ db, month, user, refresh, picker }) {
   const unitBars = (title, getO) => { const tot = Object.fromEntries(Q.units.map(u => [u, 0])); for (const o of getO()) for (const [u, v] of Object.entries(o || {})) tot[u] = (tot[u] || 0) + (+v || 0);
     const us = Q.units.filter(u => tot[u]).sort((a, b) => tot[b] - tot[a]);
     return html`<${TrendChart} stack title=${title} labels=${us} h=${260} series=${[{ name: '人數', color: Q_ONE, values: us.map(u => tot[u]) }]} />`; };
-  const ratio = (title, getO) => { let l = 0, a = 0; for (const o of getO()) { l += +(o || {})['樂臨'] || 0; a += qSum(o); } return html`<${QDonut} title=${title} parts=${[{ name: '樂臨', v: l, color: '#1f8a70' }, { name: '友單位', v: a - l, color: '#d48a1e' }]} />`; };
+  const ratio = (title, getO) => { let l = 0, a = 0; for (const o of getO()) { l += +(o || {})['樂臨'] || 0; a += qSum(o); } return html`<${QDonut} title=${title} parts=${[{ name: '樂臨', v: l, color: '#2f8f78' }, { name: '友單位', v: a - l, color: '#c6e9dd' }]} />`; };
   const gs = (k, g) => sum(x => x && x[k] ? x[k][g] : 0), hasM = ix.filter(i => Q.rows[i]).length;
   // 點圖表：列出個案。新案用當月新案；在案用那個月總表。10 月以前是舊檔帶入的數字，沒有個案名單
   const newCases = (d, months) => { const items = [], old = []; for (const m of months) { const mk = `${year}-${pad(m)}`; if (!Q.rows[m - 1] || !Q.rows[m - 1].dept) continue; for (const x of quarterDeptCases(mk, db, 'new')[d] || []) items.push({ ...x, mk }); }
     return { items, note: old.length ? `${old.map(m => m + '月').join('、')}是舊檔帶入的數字，系統裡沒有那幾個月的個案名單（10 月起才有）。` : '' }; };
   const showNew = (d, months, label) => { const r = newCases(d, months); setPick({ title: `${label} 轉介樂臨「${d}」的新案`, ...r }); };
+  const showDeptQ = d => { const groups = ['第一季', '第二季', '第三季', '第四季'].map((label, q) => ({ label, items: newCases(d, [q * 3 + 1, q * 3 + 2, q * 3 + 3]).items })); setPick({ title: `轉介樂臨「${d}」的新案（每季）`, groups }); };
   const showSnap = d => { if (!Q.snap) return; if (Q.snap.src !== '系統') return setPick({ title: `樂臨「${d}」`, items: [], note: '這是舊檔帶入的數字，沒有個案名單。' }); setPick({ title: `${rocMonth(Q.snap.mk)} 總表在案、有用樂臨「${d}」的個案`, items: quarterDeptCases(Q.snap.mk, db, 'snap')[d] || [], note: '「使用的單位」是個案資料上填的那個服務的單位，可以看是不是真的是樂臨。' }); };
   // 各部門每季人數＋跟上一季比（增減幾人、幾 %）
   const qGrowth = () => { const qv = (d, qq) => { const ms = [0, 1, 2].map(j => qq * 3 + j); return ms.some(i => Q.rows[i] && Q.rows[i].dept) ? ms.reduce((a, i) => a + ((Q.rows[i] && Q.rows[i].dept && Q.rows[i].dept[d]) || 0), 0) : null; };
@@ -5203,7 +5252,7 @@ function QuarterView({ db, month, user, refresh, picker }) {
     : tab === '轉介樂臨各部門' ? html`
         <${TrendChart} stack title=${`${rng} 轉介樂臨各部門（合計）`} labels=${D} h=${240} onPick=${i => showNew(D[i], ix.map(i => i + 1), rng)} series=${[{ name: '人數', color: Q_ONE, values: D.map(d => sum(x => x && x.dept ? x.dept[d] : 0)) }]} />
         <${QHeat} title=${`${rng} 每月轉介樂臨各部門`} hint="顏色越深人數越多；點有數字的格子可以看是哪些個案" rows=${D} cols=${ix.map(i => ({ label: `${i + 1}月`, i }))} val=${(d, c) => Q.rows[c.i] && Q.rows[c.i].dept ? Q.rows[c.i].dept[d] || 0 : null} onPick=${(d, c) => showNew(d, [c.i + 1], `${c.i + 1}月`)} />
-        <${TrendChart} group title="成長對比（各部門每季）" pickHint="點某一季的長條可以看是哪些個案" onPick=${(i, j) => { const dl = D.filter(d => Q.rows.some(r => r && r.dept && r.dept[d])); if (j === null) return; showNew(dl[i], [j * 3 + 1, j * 3 + 2, j * 3 + 3], ['第一季', '第二季', '第三季', '第四季'][j]); }} labels=${D.filter(d => Q.rows.some(r => r && r.dept && r.dept[d]))} h=${280} series=${['第一季', '第二季', '第三季', '第四季'].map((nm, qq) => ({ name: nm, color: Q_QCOL[qq], values: D.filter(d => Q.rows.some(r => r && r.dept && r.dept[d])).map(d => { const ms = [0, 1, 2].map(j => qq * 3 + j); return ms.some(i => Q.rows[i] && Q.rows[i].dept) ? ms.reduce((a, i) => a + ((Q.rows[i] && Q.rows[i].dept && Q.rows[i].dept[d]) || 0), 0) : null; }) }))} />
+        <${TrendChart} group title="成長對比（各部門每季）" pickHint="點某個服務，下面會依季列出個案名字" onPick=${i => { const dl = D.filter(d => Q.rows.some(r => r && r.dept && r.dept[d])); showDeptQ(dl[i]); }} labels=${D.filter(d => Q.rows.some(r => r && r.dept && r.dept[d]))} h=${280} series=${['第一季', '第二季', '第三季', '第四季'].map((nm, qq) => ({ name: nm, color: Q_QCOL[qq], values: D.filter(d => Q.rows.some(r => r && r.dept && r.dept[d])).map(d => { const ms = [0, 1, 2].map(j => qq * 3 + j); return ms.some(i => Q.rows[i] && Q.rows[i].dept) ? ms.reduce((a, i) => a + ((Q.rows[i] && Q.rows[i].dept && Q.rows[i].dept[d]) || 0), 0) : null; }) }))} />
         ${qGrowth()}`
     : tab === '轉介友單位及樂臨比例' ? html`<div class="tch-two">${ratio(`${rng} 轉介樂臨及友單位比例`, () => ix.map(i => Q.rows[i] && Q.rows[i].home))}${unitBars(`${rng} 轉介居家服務統計`, () => ix.map(i => Q.rows[i] && Q.rows[i].home))}</div>`
     : tab === '歷年轉介友單位及樂臨比例' ? html`<div class="tch-two">${ratio(`${yy} 年 ${rng} 轉介樂臨及友單位比例`, () => ix.map(i => Q.rows[i] && Q.rows[i].home))}${unitBars(`${yy} 年 ${rng} 轉介樂臨及友單位 總計`, () => ix.map(i => Q.rows[i] && Q.rows[i].home))}</div>`
@@ -5220,8 +5269,8 @@ function QuarterView({ db, month, user, refresh, picker }) {
       <button class="btn" disabled=${busy} onClick=${doExport}>匯出 ${m1}～${m2}月</button></div>
     <div class="trigbar qtabs">${Q_TABS.map(t => html`<button class=${tab === t ? 'on' : ''} onClick=${() => pickTab(t)}>${t === '每月核銷' ? `${yy}年每月核銷` : t}</button>`)}</div>
     ${tab === '每月核銷' ? body : html`<div class="card">${body}</div>`}
-    ${pick && html`<div style="margin-top:14px"><${QCaseList} db=${db} ...${pick} onClose=${() => setPick(null)} openCase=${id => setEdit(id)} /></div>`}
     ${charts && html`<div class="tch-grid" style="margin-top:14px">${charts}</div>`}
+    ${pick && html`<div style="margin-top:14px" ref=${el => { if (el && el.dataset.k !== pick.title) { el.dataset.k = pick.title; setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50); } }}><${QCaseList} db=${db} ...${pick} onClose=${() => setPick(null)} openCase=${id => setEdit(id)} /></div>`}
     ${edit && html`<${CaseEditor} key=${'q' + edit} db=${db} month=${month} user=${user} id=${edit} onClose=${() => setEdit(null)} refresh=${refresh} />`}
   </div>`;
 }
@@ -5711,7 +5760,7 @@ function AMonthView({ month, db, user, refresh }) {
         <div class="sub">照派案時效名冊填的「逾3天未完成計畫擬定原因」</div></div>
       <div class="card"><h3>服務輸送</h3>
         ${kv('4.A照會服務單位後第1次服務輸送平均時效(BA碼)', R.linkAvg, '天')}
-        <div class="sub">派案時效名冊「服務連結時效」的平均（${R.linkN} 案）</div>
+        <div class="sub">派案時效名冊「服務連結時效」扣掉前 3 天緩衝期後的平均（${R.linkN} 案；3 天內就服務的算 0）</div>
         <h3 style="margin-top:10px">5.B單位逾3天未提供服務原因</h3>${reasons(OPTS.bLate, R.bWhy)}
         <h3 style="margin-top:10px">專業服務轉介率</h3>
         ${kv('使用專業服務人數', R.prof, '人')}${kv('照專建議轉介使用服務人數', R.prof, '人')}${kv('轉介率', R.prof ? '100%' : '-')}
