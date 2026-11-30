@@ -427,6 +427,7 @@ textarea.inp.codes{width:100%;resize:vertical;field-sizing:content;min-height:38
 .exmenu{position:absolute;right:0;top:28px;z-index:20;background:#fff;border:1px solid var(--line,#eadfcf);border-radius:12px;box-shadow:0 8px 20px rgba(0,0,0,.14);padding:8px;display:flex;flex-direction:column;gap:4px;min-width:150px;text-align:left}
 .exmenu button{border:0;background:#faf7f1;border-radius:8px;padding:6px 10px;cursor:pointer;text-align:left;font-size:13px}.exmenu button:hover{background:#f3e3df}
 .exlist{margin-top:12px;border-color:#e8c8c2}.exlist b{display:block;margin-bottom:6px;color:#b4443c}
+.uspick{cursor:pointer;color:#2f8f78;text-decoration:underline dotted;text-underline-offset:3px}.uspick:hover{background:#e6f5ef}.uspick.on{background:#c6e9dd;font-weight:700}.uslist{margin-top:10px;border-left:4px solid #2f8f78}
 </style>
 </head>
 <body>
@@ -1135,7 +1136,7 @@ function caseUnits(e, c, resolveUnit) {
 function unitStats(kind, month, db) {
   // 新案：觸發是「新案-」開頭的全部項目；複評：只算「複評」（新案-複評等排除）
   const f = unitStatFilter(kind);
-  const out = {}, unfilled = [], hist = (db.kv || {})['unitstat:' + kind], canon = (raw, k) => canonUnit(raw, CAT[k].stat, db.units, hist && hist.order && hist.order[CAT[k].stat]);
+  const out = {}, unfilled = [], who = {}, hist = (db.kv || {})['unitstat:' + kind], canon = (raw, k) => canonUnit(raw, CAT[k].stat, db.units, hist && hist.order && hist.order[CAT[k].stat]);
   for (const e of db.events) {
     if (e.month !== month || !f(e) || !db.cases.has(e.caseId)) continue;
     const c = db.cases.get(e.caseId);
@@ -1146,10 +1147,12 @@ function unitStats(kind, month, db) {
     if (us.ctraffic === '（未填單位）') us.ctraffic = UNIT_RJ;
     for (const [k, u] of Object.entries(us)) {
       (out[k] = out[k] || {})[u] = (out[k][u] || 0) + 1;
+      ((who[k] = who[k] || {})[u] = who[k][u] || []).push({ caseId: e.caseId, raw: monthSvc(e, c)(k) });
       if (u === '（未填單位）') unfilled.push({ k, caseId: e.caseId, month, raw: Object.fromEntries(CATS.map(x => [x.key, monthSvc(e, c)(x.key)]).filter(([, v]) => v)) });
     }
   }
   Object.defineProperty(out, 'unfilled', { value: unfilled, enumerable: false });   // 未填單位的個案（畫面列出來方便補）
+  Object.defineProperty(out, 'who', { value: who, enumerable: false });   // 每格是哪些個案（畫面點數字可看名單）
   return out;
 }
 
@@ -1207,8 +1210,9 @@ function unitStatBook(kind, db, hist, toMonth) {
       const v = {};
       // 有匯入舊統計的月份一律用匯入的數字；沒有匯入的月份（例如 11 月起）才用系統計算
       if (sysMonths.has(m) && !histMonths.has(m)) {
-        for (const [u, n] of Object.entries((sysByMonth[m][STAT2CAT[cat]] || {}))) { const k = addCol(canon(u)); v[k] = (v[k] || 0) + n; }
-        return { m, src: '系統', v };
+        const who = {}, W = (sysByMonth[m].who || {})[STAT2CAT[cat]] || {};
+        for (const [u, n] of Object.entries((sysByMonth[m][STAT2CAT[cat]] || {}))) { const k = addCol(canon(u)); v[k] = (v[k] || 0) + n; who[k] = [...(who[k] || []), ...(W[u] || [])]; }
+        return { m, src: '系統', v, who };
       }
       const h = (hist.counts[cat] || {})[m];
       if (h) for (const [u, n] of Object.entries(h)) { const k = addCol(canon(u)); v[k] = (v[k] || 0) + n; }
@@ -4420,7 +4424,7 @@ function UnitStatReport({ db, month, user, refresh, kind, title, picker }) {
   const hist = db.kv['unitstat:' + kind];
   const book = useMemo(() => unitStatBook(kind, db, hist, month), [db, hist, kind, month]);
   const years = [...new Set(book[0] ? book[0].rows.map(r => r.m.slice(0, 4)) : [])];
-  const [yr, setYr] = useState(month.slice(0, 4)), [cat, setCat] = useState('B單位'), [busy, setBusy] = useState(false);
+  const [yr, setYr] = useState(month.slice(0, 4)), [cat, setCat] = useState('B單位'), [busy, setBusy] = useState(false), [pick, setPick] = useState(null);
   useEffect(() => setYr(month.slice(0, 4)), [month]);   // 上方月份換年時，表格跟著跳到那一年
   const sheet = book.find(b => b.cat === cat) || book[0];
   const rows = sheet ? sheet.rows.filter(r => r.m.startsWith(yr)) : [];
@@ -4446,14 +4450,24 @@ function UnitStatReport({ db, month, user, refresh, kind, title, picker }) {
     <${UnknownUnits} db=${db} book=${book} user=${user} refresh=${refresh} />
     <div class="trigbar"><span class="sub">年度：</span>${years.map(y => html`<button class=${yr === y ? 'on' : ''} onClick=${() => setYr(y)}>${+y - 1911}年</button>`)}</div>
     <div class="trigbar">${book.map(b => { const n = b.rows.filter(r => r.m.startsWith(yr)).reduce((a, r) => a + Object.values(r.v).reduce((x, y) => x + y, 0), 0);
-      return html`<button class=${cat === b.cat ? 'on' : ''} onClick=${() => setCat(b.cat)}>${b.cat}<b>${n}</b></button>`; })}</div>
+      return html`<button class=${cat === b.cat ? 'on' : ''} onClick=${() => { setCat(b.cat); setPick(null); }}>${b.cat}<b>${n}</b></button>`; })}</div>
     ${sheet && html`<div class="tw"><table class="grid">
       <thead><tr><th>月份</th><th>來源</th>${showCols.map(c => html`<th class="num" style="white-space:normal;min-width:90px;max-width:160px" title=${c}>${c}</th>`)}<th class="num">合計</th></tr></thead>
       <tbody>${rows.map(r => html`<tr class=${r.m === month ? 'curmonth' : ''}><td>${roc(r.m + '-01').slice(0, -3)}${r.m === month ? html` <span class="tag t-warn">本月</span>` : ''}</td>
         <td>${r.src && html`<span class=${'tag ' + (r.src === '系統' ? 't-new' : 't-close')}>${r.src}</span>`}</td>
-        ${showCols.map(c => html`<td class="num">${r.v[c] || ''}</td>`)}<td class="num"><b>${Object.values(r.v).reduce((a, b) => a + b, 0) || ''}</b></td></tr>`)}
-        <tr><td><b>總計</b></td><td></td>${showCols.map(c => html`<td class="num"><b>${tot(c) || ''}</b></td>`)}<td class="num"><b>${showCols.reduce((a, c) => a + tot(c), 0)}</b></td></tr>
+        ${showCols.map(c => { const w = r.who && r.who[c], on = pick && pick.m === r.m && pick.c === c;
+          return w && w.length ? html`<td class=${'num uspick' + (on ? ' on' : '')} title="點一下看是哪些個案" onClick=${() => setPick(on ? null : { m: r.m, c })}>${r.v[c] || ''}</td>` : html`<td class="num">${r.v[c] || ''}</td>`; })}<td class="num"><b>${Object.values(r.v).reduce((a, b) => a + b, 0) || ''}</b></td></tr>`)}
+        <tr><td><b>總計</b></td><td></td>${showCols.map(c => { const on = pick && pick.m === '*' && pick.c === c, has = rows.some(r => r.who && (r.who[c] || []).length);
+          return has ? html`<td class=${'num uspick' + (on ? ' on' : '')} title="點一下看系統月份是哪些個案" onClick=${() => setPick(on ? null : { m: '*', c })}><b>${tot(c) || ''}</b></td>` : html`<td class="num"><b>${tot(c) || ''}</b></td>`; })}<td class="num"><b>${showCols.reduce((a, c) => a + tot(c), 0)}</b></td></tr>
       </tbody></table></div>
+      ${pick && (() => { const list = rows.filter(r => r.who && (pick.m === '*' || r.m === pick.m)).flatMap(r => (r.who[pick.c] || []).map(x => ({ ...x, m: r.m, c: db.cases.get(x.caseId) || {} })));
+        const impN = pick.m === '*' ? rows.filter(r => r.src === '匯入').reduce((a, r) => a + (r.v[pick.c] || 0), 0) : 0;
+        return html`<div class="card uslist">
+          <div style="display:flex;align-items:center;gap:8px"><b>${pick.m === '*' ? `${+yr - 1911}年` : roc(pick.m + '-01').slice(0, -3)}・${sheet.cat}・${pick.c}</b><span class="tag t-new">${list.length} 位</span><span class="grow"></span><button class="btn light" onClick=${() => setPick(null)}>收起</button></div>
+          ${impN > 0 && html`<div class="sub" style="margin-top:4px">另有 ${impN} 件是匯入舊檔的月份，舊檔只有數字、沒有名單。</div>`}
+          <div class="tw" style="margin-top:8px"><table class="grid"><thead><tr><th>月份</th><th>編號</th><th>姓名</th><th>總表「${(CAT[STAT2CAT[sheet.cat]] || {}).label || sheet.cat}」欄寫的內容</th></tr></thead><tbody>
+          ${list.map(x => html`<tr><td>${roc(x.m + '-01').slice(0, -3)}</td><td>${x.c.caseNo || ''}</td><td><b>${x.c.name || ''}</b></td><td>${x.raw || ''}</td></tr>`)}
+          </tbody></table></div></div>`; })()}
       ${sheet.unfilled.filter(x => x.month.startsWith(yr)).length > 0 && html`<div class="card" style="margin-top:10px;border-left:4px solid #e0a100">
         <b>「（未填單位）」是這些個案</b><span class="sub">：服務欄寫了「僅${sheet.cat === 'B單位' ? '居家' : sheet.cat === 'C碼' ? '復能' : sheet.cat}」之類的文字，但「${(CAT[STAT2CAT[sheet.cat]] || {}).label || sheet.cat}」欄沒寫單位名稱。到「總表」點這位個案，在「${(CAT[STAT2CAT[sheet.cat]] || {}).label || sheet.cat}」欄填上單位（例如職心、樂臨）並儲存，就會算到那個單位。</span>
         <div class="tw" style="margin-top:8px"><table class="grid"><thead><tr><th>月份</th><th>編號</th><th>姓名</th><th>身分證</th><th>總表服務欄位寫的內容</th></tr></thead><tbody>
