@@ -4425,7 +4425,7 @@ function UnitStatReport({ db, month, user, refresh, kind, title, picker }) {
   const book = useMemo(() => unitStatBook(kind, db, hist, month), [db, hist, kind, month]);
   const years = [...new Set(book[0] ? book[0].rows.map(r => r.m.slice(0, 4)) : [])];
   const [yr, setYr] = useState(month.slice(0, 4)), [cat, setCat] = useState('B單位'), [busy, setBusy] = useState(false), [pick, setPick] = useState(null);
-  useEffect(() => setYr(month.slice(0, 4)), [month]);   // 上方月份換年時，表格跟著跳到那一年
+  useEffect(() => { setYr(month.slice(0, 4)); setPick(null); }, [month]);   // 上方月份換年時，表格跟著跳到那一年
   const sheet = book.find(b => b.cat === cat) || book[0];
   const rows = sheet ? sheet.rows.filter(r => r.m.startsWith(yr)) : [];
   const cols = sheet ? sheet.cols.filter(c => sheet.rows.some(r => r.v[c])) : [];   // 畫面只列有數字的單位
@@ -4455,9 +4455,9 @@ function UnitStatReport({ db, month, user, refresh, kind, title, picker }) {
       <thead><tr><th>月份</th><th>來源</th>${showCols.map(c => html`<th class="num" style="white-space:normal;min-width:90px;max-width:160px" title=${c}>${c}</th>`)}<th class="num">合計</th></tr></thead>
       <tbody>${rows.map(r => html`<tr class=${r.m === month ? 'curmonth' : ''}><td>${roc(r.m + '-01').slice(0, -3)}${r.m === month ? html` <span class="tag t-warn">本月</span>` : ''}</td>
         <td>${r.src && html`<span class=${'tag ' + (r.src === '系統' ? 't-new' : 't-close')}>${r.src}</span>`}</td>
-        ${showCols.map(c => { const w = r.who && r.who[c], on = pick && pick.m === r.m && pick.c === c;
+        ${showCols.map(c => { const w = r.m === month && r.who && r.who[c], on = pick && pick.m === r.m && pick.c === c;
           return w && w.length ? html`<td class=${'num uspick' + (on ? ' on' : '')} title="點一下看是哪些個案" onClick=${() => setPick(on ? null : { m: r.m, c })}>${r.v[c] || ''}</td>` : html`<td class="num">${r.v[c] || ''}</td>`; })}<td class="num"><b>${Object.values(r.v).reduce((a, b) => a + b, 0) || ''}</b></td></tr>`)}
-        <tr><td><b>總計</b></td><td></td>${showCols.map(c => { const on = pick && pick.m === '*' && pick.c === c, has = rows.some(r => r.who && (r.who[c] || []).length);
+        <tr><td><b>總計</b></td><td></td>${showCols.map(c => { const on = false, has = false;
           return has ? html`<td class=${'num uspick' + (on ? ' on' : '')} title="點一下看系統月份是哪些個案" onClick=${() => setPick(on ? null : { m: '*', c })}><b>${tot(c) || ''}</b></td>` : html`<td class="num"><b>${tot(c) || ''}</b></td>`; })}<td class="num"><b>${showCols.reduce((a, c) => a + tot(c), 0)}</b></td></tr>
       </tbody></table></div>
       ${pick && (() => { const list = rows.filter(r => r.who && (pick.m === '*' || r.m === pick.m)).flatMap(r => (r.who[pick.c] || []).map(x => ({ ...x, m: r.m, c: db.cases.get(x.caseId) || {} })));
