@@ -724,6 +724,8 @@ function canonUnit0(raw, sheet, units, extra) {
     if (sheet === '日照' || sheet === '日喘') return '樂臨企業有限公司附設雲林縣私立樂臨社區式長照機構';
     return LELING_FULL;
   }
+  // 孝親園（舊檔寫成「孝親園日照、日喘」之類）→ 雲林縣私立孝親園社區長照機構；麥豐另外一間
+  if ((sheet === '日照' || sheet === '日喘') && /孝親園/.test(n) && !/麥豐|學苑/.test(n)) return '雲林縣私立孝親園社區長照機構';
   // 2.5 舊統計檔裡的欄位名稱
   if (cands.includes(n)) return n;
   // 3. 設定裡的單位名單（全名／簡稱／其他寫法）
