@@ -1141,7 +1141,7 @@ function unitStats(kind, month, db) {
     // 復健青年協進會只做社區交通：總表寫在「交通」欄的，改算到社區交通（補上社區交通的「未填單位」）
     if (us.traffic && /復健青年/.test(us.traffic)) { us.ctraffic = canonUnit(us.traffic, '社區交通', db.units, []); delete us.traffic; }
     // 社區交通沒填單位（例如「僅社區交通」）→ 先算到復健青年協進會，之後總表補上單位就照總表
-    if (us.ctraffic === '（未填單位）') us.ctraffic = '社團法人雲林縣復健青年協進會(北港區)';
+    if (us.ctraffic === '（未填單位）') us.ctraffic = UNIT_RJ;
     for (const [k, u] of Object.entries(us)) {
       (out[k] = out[k] || {})[u] = (out[k][u] || 0) + 1;
       if (u === '（未填單位）') unfilled.push({ k, caseId: e.caseId, month, raw: Object.fromEntries(CATS.map(x => [x.key, monthSvc(e, c)(x.key)]).filter(([, v]) => v)) });
@@ -1179,6 +1179,9 @@ function parseUnitStatBook(sheets) {   // sheets: { 工作表名: aoa }
 // 組出服務單位統計表：每個類別一張，欄＝單位（舊檔的順序在前，新出現的接在後面），列＝月份
 //   某個月系統裡有該類觸發資料 → 用系統計算；沒有 → 用匯入的舊數字
 const UNIT_STAT_FROM = '2026-01';
+// 同一個單位不同寫法併成一欄：復健青年協進會（有沒有「(北港區)」都一樣）
+const UNIT_RJ = '社團法人雲林縣復健青年協進會';
+const unitMerge = u => /復健青年協進會/.test(u || '') ? UNIT_RJ : u;
 function unitStatBook(kind, db, hist, toMonth) {
   hist = hist || { sheetOrder: [], order: {}, counts: {} };
   const f = unitStatFilter(kind), sysMonths = new Set();
@@ -1189,11 +1192,13 @@ function unitStatBook(kind, db, hist, toMonth) {
   // 只從 115 年（2026-01）開始統計，115 年以前的月份不列
   const start = [allMonths[0] || toMonth.slice(0, 4) + '-01', UNIT_STAT_FROM].sort().pop();
   const months = []; for (let m = start; m <= `${toMonth.slice(0, 4)}-12`; m = shiftMonth(m, 1)) months.push(m);
-  const sheets = [...new Set([...(hist.sheetOrder.length ? hist.sheetOrder : UNIT_SHEETS[kind]), ...UNIT_SHEETS[kind]])];
   const sysByMonth = {}; for (const m of sysMonths) if (!histMonths.has(m)) sysByMonth[m] = unitStats(kind, m, db);
+  // 固定的分頁之外，若系統資料出現其他服務類別（例如複評個案用了社區交通、小規機），自動多開一個分頁
+  const usedCats = CATS.map(c => c.stat).filter(cat => Object.values(sysByMonth).some(s => Object.values(s[STAT2CAT[cat]] || {}).some(n => n)));
+  const sheets = [...new Set([...(hist.sheetOrder.length ? hist.sheetOrder : UNIT_SHEETS[kind]), ...UNIT_SHEETS[kind], ...usedCats])];
   return sheets.map(cat => {
     // 欄位一律用全名：舊檔裡的簡稱欄（例如「樂臨」「紅十字」）併到全名那一欄，簡稱欄刪掉
-    const extra = hist.order[cat] || [], canon = u => canonUnit(u, cat, db.units, extra);
+    const extra = hist.order[cat] || [], canon = u => unitMerge(canonUnit(u, cat, db.units, extra));
     const cols = [...new Set(extra.map(canon).filter(Boolean))];
     const addCol = u => { if (!cols.includes(u)) cols.push(u); return u; };
     const rows = months.map(m => {
@@ -1208,7 +1213,7 @@ function unitStatBook(kind, db, hist, toMonth) {
       return { m, src: histMonths.has(m) ? '匯入' : '', v };
     });
     // 系統不認識的名稱（不是舊檔的全名、也不在單位主檔）→ 畫面上請使用者填全名
-    const knownSet = new Set([AIDS_CENTER, ...(KNOWN_UNITS[cat] || []), ...extra.map(canon).filter(u => /(機構|協會|公司|中心|所|醫院|之家|診所|基金會|紅十字會)$/.test(u)), ...(db.units || []).map(u => normName(u.name))]);
+    const knownSet = new Set([AIDS_CENTER, UNIT_RJ, ...(KNOWN_UNITS[cat] || []), ...extra.map(canon).filter(u => /(機構|協會|公司|中心|所|醫院|之家|診所|基金會|紅十字會)$/.test(u)), ...(db.units || []).map(u => normName(u.name))]);
     const unknown = cols.filter(u => !knownSet.has(u) && !/^（未填/.test(u)).map(u => ({ name: u, n: rows.reduce((a, r) => a + (r.v[u] || 0), 0) }));
     const unfilled = months.filter(m => sysMonths.has(m) && !histMonths.has(m)).flatMap(m => (sysByMonth[m].unfilled || []).filter(x => x.k === STAT2CAT[cat]))
       .map(x => ({ ...x, c: db.cases.get(x.caseId) }));
