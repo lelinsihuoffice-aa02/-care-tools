@@ -4465,8 +4465,8 @@ function UnitStatReport({ db, month, user, refresh, kind, title, picker }) {
         return html`<div class="card uslist">
           <div style="display:flex;align-items:center;gap:8px"><b>${pick.m === '*' ? `${+yr - 1911}年` : roc(pick.m + '-01').slice(0, -3)}・${sheet.cat}・${pick.c}</b><span class="tag t-new">${list.length} 位</span><span class="grow"></span><button class="btn light" onClick=${() => setPick(null)}>收起</button></div>
           ${impN > 0 && html`<div class="sub" style="margin-top:4px">另有 ${impN} 件是匯入舊檔的月份，舊檔只有數字、沒有名單。</div>`}
-          <div class="tw" style="margin-top:8px"><table class="grid"><thead><tr><th>月份</th><th>編號</th><th>姓名</th><th>總表「${(CAT[STAT2CAT[sheet.cat]] || {}).label || sheet.cat}」欄寫的內容</th></tr></thead><tbody>
-          ${list.map(x => html`<tr><td>${roc(x.m + '-01').slice(0, -3)}</td><td>${x.c.caseNo || ''}</td><td><b>${x.c.name || ''}</b></td><td>${x.raw || ''}</td></tr>`)}
+          <div class="tw" style="margin-top:8px"><table class="grid"><thead><tr><th>月份</th><th>編號</th><th>姓名</th><th>身分證</th><th>總表「${(CAT[STAT2CAT[sheet.cat]] || {}).label || sheet.cat}」欄寫的內容</th></tr></thead><tbody>
+          ${list.map(x => html`<tr><td>${roc(x.m + '-01').slice(0, -3)}</td><td>${x.c.caseNo || ''}</td><td><b>${x.c.name || ''}</b></td><td class="sub">${x.c.idNo || ''}</td><td>${x.raw || ''}</td></tr>`)}
           </tbody></table></div></div>`; })()}
       ${sheet.unfilled.filter(x => x.month.startsWith(yr)).length > 0 && html`<div class="card" style="margin-top:10px;border-left:4px solid #e0a100">
         <b>「（未填單位）」是這些個案</b><span class="sub">：服務欄寫了「僅${sheet.cat === 'B單位' ? '居家' : sheet.cat === 'C碼' ? '復能' : sheet.cat}」之類的文字，但「${(CAT[STAT2CAT[sheet.cat]] || {}).label || sheet.cat}」欄沒寫單位名稱。到「總表」點這位個案，在「${(CAT[STAT2CAT[sheet.cat]] || {}).label || sheet.cat}」欄填上單位（例如職心、樂臨）並儲存，就會算到那個單位。</span>
@@ -4813,16 +4813,16 @@ function BillRunView({ db, month, user, refresh, picker }) {
         ${!N && html`<div class="sub" style="align-self:center">還沒有匯入。到核銷系統下載「A碼項目清冊」Excel，按右上「匯入第 1 次核銷名冊」。也可以匯入自己整理的檔（有「核銷1、核銷2…」工作表的，會一次全部匯入）。</div>`}
       </div>
       <div class="trigbar" style="margin-top:10px">${FILTERS.map(([k]) => html`<button class=${f === k ? 'on' : ''} onClick=${() => setF(k)}>${k}<b>${cnt(k)}</b></button>`)}
-        <input class="inp" style="width:150px;margin-left:6px" placeholder="搜尋姓名／編號" value=${q} onInput=${e => setQ(e.target.value)} /></div>
+        <input class="inp" style="width:180px;margin-left:6px" placeholder="搜尋姓名／編號／身分證" value=${q} onInput=${e => setQ(e.target.value)} /></div>
       <datalist id="dl-billnote">${BILL_NOTE_OPTS.map(o => html`<option value=${o} />`)}</datalist>
-      <div class="tw" style="max-height:560px"><table class="grid brtab"><thead><tr><th>#</th><th>編號</th><th>姓名</th><th>觸發</th><th class="num">預估</th>
+      <div class="tw" style="max-height:560px"><table class="grid brtab"><thead><tr><th>#</th><th>編號</th><th>姓名</th><th>身分證</th><th>觸發</th><th class="num">預估</th>
         ${T.runs.map((_, i) => html`<th class=${'num' + (i === N - 1 ? ' last' : '')}>第${i + 1}次</th><th class="nt">備註</th>`)}<th class="num">差額</th><th>狀態</th></tr></thead>
-        <tbody>${list.map((r, n) => html`<tr key=${r.key}><td>${n + 1}</td><td>${r.caseNo || html`<span class="sub">${r.idNo || ''}</span>`}</td><td><b>${r.name}</b></td>
+        <tbody>${list.map((r, n) => html`<tr key=${r.key}><td>${n + 1}</td><td>${r.caseNo || ''}</td><td><b>${r.name}</b></td><td class="sub" style="white-space:nowrap">${r.idNo || ''}</td>
           <td class="wrapcell">${r.trig || '-'}${r.kind ? html` <span class="sub">${r.kind}</span>` : ''}</td><td class="num">${r.exp ? money(r.exp) : html`<span class="sub">0</span>`}</td>
           ${r.amts.map((a, i) => html`<td class=${'num' + (i === N - 1 ? ' last' : '') + (a !== null && i === N - 1 && a !== r.exp ? ' bad' : '')} title=${r.info[i] ? [r.info[i].codes, r.info[i].notes].filter(Boolean).join('\n') : '這次名冊沒有'}>${a === null ? html`<span class="sub">—</span>` : money(a)}${r.info[i] && r.info[i].notes ? html`<span class="ecode">${r.info[i].notes.replace(/-.*/, '')}</span>` : ''}</td>
             <td class="nt"><input class="inp" list="dl-billnote" value=${(notes[r.key] || {})[i] || ''} onBlur=${e => setNote(r.key, i, e.target.value)} onKeyDown=${e => { if (e.key === 'Enter') e.target.blur(); }} /></td>`)}
           <td class=${'num' + (r.diff ? ' bad' : '')}>${r.diff === null ? '' : r.diff > 0 ? '+' + money(r.diff) : r.diff < 0 ? '-' + money(-r.diff) : '0'}</td><td><span class=${'tag ' + (BR_ST[r.st] || '')}>${r.st}</span></td></tr>`)}
-        ${N > 0 && html`<tr class="tot"><td></td><td></td><td><b>合計</b></td><td></td><td class="num"><b>${money(T.expTot)}</b></td>${T.runTot.map((t, i) => html`<td class="num"><b>${money(t)}</b></td><td></td>`)}<td class="num"><b>${lastTot - T.expTot > 0 ? '+' : ''}${money(lastTot - T.expTot)}</b></td><td></td></tr>`}</tbody></table></div>
+        ${N > 0 && html`<tr class="tot"><td></td><td></td><td><b>合計</b></td><td></td><td></td><td class="num"><b>${money(T.expTot)}</b></td>${T.runTot.map((t, i) => html`<td class="num"><b>${money(t)}</b></td><td></td>`)}<td class="num"><b>${lastTot - T.expTot > 0 ? '+' : ''}${money(lastTot - T.expTot)}</b></td><td></td></tr>`}</tbody></table></div>
       <div class="sub" style="margin-top:6px">預估＝核銷頁每人的類別（1700／400／360，結案和吃不到錢算 0）。狀態看「最後一次」名冊；名冊上的 E 開頭代碼（例如 E5111）是核銷系統的檢核訊息，滑過金額看完整說明。備註打完按 Enter 就存。</div>
     </div>
   </div>`;
