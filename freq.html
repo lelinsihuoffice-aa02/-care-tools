@@ -566,6 +566,48 @@ function runChecks({monthKey, rows, plan, standards, meals, freqText, ignore, to
   items.push(...checkTimeRules(inMonth, ignore));
   return {items, stats, outMonth, inMonthCount:inMonth.length};
 }
+// 各服務統整：把被標記的日期依服務碼整理成一行，例如「BA05-1：11/1、11/3、11/5暫停」
+// 只是範本，實際是否暫停／改期請自行對照
+const SUMMARY_KINDS = [
+  {ids:['missing','missDaily'], label:'暫停'},
+  {ids:['resched'], label:'改期', pair:true},
+  {ids:['extra'], label:'非排定日服務'},
+  {ids:['oneway'], label:'只有單趟'},
+  {ids:['tripTime'], label:'來回時間異常'},
+  {ids:['units'], label:'使用單位數不符'},
+  {ids:['dup'], label:'同一天多筆'},
+  {ids:['meal'], label:'餐別時間異常'},
+  {ids:['hours'], label:'服務時數不足'},
+  {ids:['rovl'], label:'與其他服務時間重疊'},
+  {ids:['rgap','rgap09'], label:'與其他服務間隔不足'},
+  {ids:['r0107'], label:'BA01與BA07同日'},
+];
+function buildSummary(items){
+  const byCode = {};
+  items.forEach(it => {
+    const pre = String(it.id).split('|')[0];
+    const o = (byCode[it.code] = byCode[it.code] || {parts:{}, pairs:[], unused:false, over:null});
+    if(pre === 'unused'){ o.unused = true; return; }
+    if(pre === 'over'){ o.over = it.msg; return; }
+    if(pre === 'usage'){ (o.notes = o.notes || []).push(String(it.msg).replace(/^本月使用：/, '')); return; }
+    if(/^plan|^unapproved$/.test(pre)){ (o.notes = o.notes || []).push(String(it.msg).split(it.code + ' ').join('')); return; }
+    const k = SUMMARY_KINDS.find(x => x.ids.includes(pre)); if(!k) return;
+    if(k.pair){ if(it.date && it.date2) o.pairs.push([it.date, it.date2]); return; }
+    const s = (o.parts[k.label] = o.parts[k.label] || new Set());
+    [it.date, ...(it.dates || [])].forEach(d => d && s.add(d));
+  });
+  return Object.keys(byCode).sort().map(code => {
+    const o = byCode[code], segs = [];
+    (o.notes || []).forEach(n => segs.push(n));
+    if(o.unused) segs.push('本月未使用');
+    SUMMARY_KINDS.forEach(k => {
+      if(k.pair){ o.pairs.sort((a,b) => a[0].localeCompare(b[0])).forEach(([a,b]) => segs.push(md(a)+'改至'+md(b))); return; }
+      const s = o.parts[k.label]; if(s && s.size) segs.push([...s].sort().map(md).join('、') + k.label);
+    });
+    if(o.over) segs.push(o.over);
+    return segs.length ? code + '：' + segs.join('；') : null;
+  }).filter(Boolean);
+}
 // ================= CORE-END =================
 
 // ================= Convex 連線與登入 =================
@@ -807,6 +849,7 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
   const byCode = useMemo(() => { const o = {}; (parsed ? parsed.rows : []).filter(r => r.date.startsWith(month)).forEach(r => (o[r.code] = o[r.code] || []).push(r)); return o; }, [parsed, month]);
   const inferred = useMemo(() => { const o = {}; Object.entries(byCode).forEach(([k,rs]) => { o[k] = inferWeekdays([...new Set(rs.map(r => r.date))]); }); return o; }, [byCode]);
   const calCodes = useMemo(() => [...new Set([...Object.keys(plan), ...Object.keys(byCode)])].filter(k => !ignore.includes(k) && !(plan[k] && (plan[k].type === 'assistive' || plan[k].type === 'envimprove'))).sort(), [plan, byCode, ignore]);
+  const summaryLines = useMemo(() => buildSummary(items), [items]);
   const flagged = useMemo(() => { const o = {}; items.forEach(it => { const s = (o[it.code] = o[it.code] || new Set()); [it.date, it.date2, ...(it.dates || [])].forEach(d => d && s.add(d)); }); return o; }, [items]);
 
   // 每一項的狀態與備註：使用者沒改過時，用項目自帶的預設值（例如交通接送的使用日期備註）
@@ -828,8 +871,8 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
         const r = await cm('freqChecks:upsertStandard', {caseId:c.id, data:JSON.stringify({codes, meals:msave, mealsManual:msave}), expectedUpdatedAt:stdVer});
         setStdVer(r.updatedAt); setStdDirty(false);
       }
-      const finalItems = items.map(it => ({id:it.id, code:it.code, kind:it.kind, level:it.level, msg:it.msg, date:it.date || null, date2:it.date2 || null,
-        status:markOf(it).status || 'pending', note:markOf(it).note || ''}));
+      const finalItems = items.map(it => ({id:it.id, code:it.code, kind:it.kind, level:it.level, msg:it.msg, date:it.date || null, date2:it.date2 || null, dates:it.dates || null,
+        status:'ok', note:''}));   // 已改用「各服務統整」，不再逐項標記狀態
       const summary = {total:finalItems.length, pending:finalItems.filter(i => i.status === 'pending').length, anomaly:finalItems.filter(i => i.status === 'anomaly').length};
       const data = {items:finalItems, stats:result ? result.stats : ((check && check.data.stats) || {}), summary, planPasted:!!pasted || !!(check && check.data.planPasted),
         hasRecords:!!parsed || !!(check && check.data.hasRecords), checkedBy:userName, checkedAt:Date.now(),
@@ -837,7 +880,7 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
         recText: noRecords ? '' : recText, noRecords, planText};
       const r = await cm('freqChecks:upsertCheck', {caseId:c.id, monthKey:month, data:JSON.stringify(data), expectedUpdatedAt:check ? check.updatedAt : 0});
       onSaved(c.id, {caseId:c.id, monthKey:month, data, updatedAt:r.updatedAt});
-      toast(summary.pending ? `已儲存（還有 ${summary.pending} 項待確認）` : '已儲存');
+      toast('已儲存');
       if(goNext) onNext();
     }catch(e){ console.error(e); toast('儲存失敗：'+e.message, true); }
     setSaving(false);
@@ -912,24 +955,16 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
       ${parsed && !noRecords && parsed.skipped.length ? html`<details style="margin-top:6px"><summary class="sub" style="cursor:pointer;color:var(--org)">查看無法辨識的 ${parsed.skipped.length} 行</summary>
         <div class="sub" style="white-space:pre-wrap;font-size:12px;margin-top:4px;max-height:200px;overflow:auto">${parsed.skipped.join('\n')}</div></details>` : ''}
       ${std && (parsed || calCodes.length) ? html`<div style="margin-top:12px"><${Calendar} month=${month} codes=${calCodes} plan=${plan} byCode=${byCode} std=${std} stdSrc=${stdSrc} flagged=${flagged} onStd=${onStd} inferred=${inferred} meals=${meals} mealSrc=${mealSrc} mealAuto=${mealAuto} onMeal=${onMeal} onMealReset=${onMealReset} unitsPer=${unitsPer} /></div>` : ''}
+      ${summaryLines.length ? html`<div class="rbox" style="margin-top:10px">
+        <div class="rbox-h"><b>各服務統整（範本，請自行對照確認）</b>
+          <button class="btn light" style="padding:3px 10px;font-size:12px" onClick=${() => { navigator.clipboard.writeText(summaryLines.join('\n')); toast('已複製統整'); }}>全部複製</button></div>
+        ${summaryLines.map(l => html`<div style="display:flex;gap:8px;align-items:center;padding:3px 0;font-size:13px">
+          <span class="grow">${l}</span>
+          <button class="btn light" style="padding:1px 8px;font-size:11px" onClick=${() => { navigator.clipboard.writeText(l); toast('已複製'); }}>複製</button></div>`)}
+      </div>` : (parsed ? html`<div class="sub" style="margin-top:10px">✅ 各服務統整：沒有需要整理的項目</div>` : '')}
       ${stdDirty && html`<div class="sub" style="margin-top:6px;color:var(--org)">標準排程已修改，儲存時會一併存下，之後每個月沿用</div>`}
     </div>
 
-    <div class="card">
-      <div class="steps"><span class="num">3</span><h3 style="margin:0">檢核結果</h3>
-        <span class="sub">${items.length ? `共 ${items.length} 項，待確認 ${pendingCount} 項` : (parsed ? '✅ 沒有發現需要確認的項目' : (check ? '' : '貼上服務紀錄後自動比對'))}</span></div>
-      ${!result && check && savedItems.length ? html`<div class="sub" style="margin-bottom:8px">顯示的是上次儲存的結果；重新貼上服務紀錄會重新比對（已標記的狀態會保留）</div>` : ''}
-      ${groupItems(items).map(g => { const pend = g.items.filter(it => markOf(it).status === 'pending').length; return html`<section class="rbox" key=${g.key}>
-        <div class="rbox-h"><b>${g.title}</b><span class="sub">${g.items.length} 項${pend ? `，待確認 ${pend} 項` : ''}</span></div>
-      ${g.items.map(it => { const mk = markOf(it); return html`<div class=${'item '+it.level} key=${it.id}>
-        <div class="msg"><b>${it.code}</b> ${(plan[it.code] && plan[it.code].name) || ''}<br/>${it.msg}</div>
-        <span class="seg">${STATUS.map(([k,l]) => html`<button class=${mk.status === k ? 'on '+k : ''} onClick=${() => setMark(it, {status:k})}>${l}</button>`)}</span>
-        ${(mk.status !== 'pending' || mk.note) && html`<input class="note" placeholder="備註（例：已收到異動通知 10/12、個案住院…）" value=${mk.note} onInput=${e => setMark(it, {note:e.target.value})} />`}
-      </div>`; })}
-      </section>`; })}
-      ${items.length > 1 && html`<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn light" style="font-size:12px;padding:4px 10px" onClick=${() => items.forEach(it => { if(markOf(it).status === 'pending') setMark(it, {status:'ok'}); })}>其餘待確認全部設為「無需處理」</button></div>`}
-    </div>
   </div>`;
 }
 
