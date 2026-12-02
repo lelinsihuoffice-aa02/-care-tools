@@ -429,6 +429,7 @@ textarea.inp.codes{width:100%;resize:vertical;field-sizing:content;min-height:38
 .exlist{margin-top:12px;border-color:#e8c8c2}.exlist b{display:block;margin-bottom:6px;color:#b4443c}
 .uspick{cursor:pointer;color:#2f8f78;text-decoration:underline dotted;text-underline-offset:3px}.uspick:hover{background:#e6f5ef}.uspick.on{background:#c6e9dd;font-weight:700}.uslist{margin-top:10px;border-left:4px solid #2f8f78}
 .brbatch{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0;padding:8px 10px;border:1px dashed #d8cfbf;border-radius:12px}.brbatch.on{border:1.5px solid #2f8f78;background:#f1faf6}.brbatch .chip{border:1px solid #d8cfbf;background:#fff;border-radius:999px;padding:4px 12px;cursor:pointer;font:inherit}.brbatch .chip.on{background:#2f8f78;border-color:#2f8f78;color:#fff;font-weight:700}.brtab tr.bsel td{background:#e3f4ed}.brtab .bck{width:34px;text-align:center}.brtab .bck input{width:17px;height:17px;cursor:pointer}
+.brrun{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}.brrun button{border:1.5px solid #c6e9dd;background:#fff;border-radius:999px;padding:5px 14px;cursor:pointer;font:inherit;font-weight:600;color:#2f8f78}.brrun button.on{background:#2f8f78;border-color:#2f8f78;color:#fff}.brsum .brpick{cursor:pointer}.brsum .brpick:hover{box-shadow:0 0 0 2px #c6e9dd}
 </style>
 </head>
 <body>
@@ -4717,7 +4718,11 @@ function BillRunView({ db, month, user, refresh, picker }) {
   const [busy, setBusy] = useState(false), [f, setF] = useState('不符合'), [q, setQ] = useState('');
   const [bn, setBn] = useState(null), [bsel, setBsel] = useState(() => new Set()), [bcus, setBcus] = useState('');   // 批次備註：選好的原因、勾選的個案
   const N = T.runs.length;
-  useEffect(() => { setBn(null); setBsel(new Set()); }, [month]);
+  const [riSel, setRi] = useState(null), ri = riSel !== null && riSel < N ? riSel : N - 1;   // 現在看第幾次（預設最新）
+  useEffect(() => { setBn(null); setBsel(new Set()); setRi(null); }, [month]);
+  // 狀態、差額跟著「看的那一次」算
+  const rowsV = useMemo(() => T.rows.map(r => { if (!N) return r; const a = r.amts[ri], v = a || 0;
+    return { ...r, inRun: a !== null, diff: v - r.exp, st: !r.c ? '系統沒有' : v === r.exp ? '符合' : v < r.exp ? '少於預估' : '多於預估' }; }), [T, ri, N]);
   const importFile = async file => {
     if (!file) return; setBusy(true);
     try {
@@ -4763,7 +4768,7 @@ function BillRunView({ db, month, user, refresh, picker }) {
   };
   // 批次：把選好的原因寫進「最新一次」的備註（一次存一筆，不會一格一格跳）
   const applyBatch = async () => {
-    if (!bn || !bsel.size || !N) return; const i = N - 1, v = bn === '（清除）' ? '' : bn;
+    if (!bn || !bsel.size || !N) return; const i = ri, v = bn === '（清除）' ? '' : bn;
     const nn = { ...(db.kv[kNote] || {}) };
     for (const k of bsel) { const o = { ...(nn[k] || {}) }; if (v) o[i] = v; else delete o[i]; if (Object.keys(o).length) nn[k] = o; else delete nn[k]; }
     setBusy(true);
@@ -4773,9 +4778,9 @@ function BillRunView({ db, month, user, refresh, picker }) {
   };
   const tog = k => setBsel(s => { const x = new Set(s); x.has(k) ? x.delete(k) : x.add(k); return x; });
   const hasNote = r => notes[r.key] && Object.keys(notes[r.key]).length > 0;
-  const FILTERS = [['全部', () => true], ['不符合', r => r.st !== '符合' && r.st !== '未核銷'], ['少於預估', r => r.st === '少於預估'], ['多於預估', r => r.st === '多於預估'], ['系統沒有', r => r.st === '系統沒有'], ['符合', r => r.st === '符合'], ['有備註', hasNote]];
+  const FILTERS = [['全部', () => true], ['不符合', r => r.st !== '符合' && r.st !== '未核銷'], ['少於預估', r => r.st === '少於預估'], ['多於預估', r => r.st === '多於預估'], ['系統沒有', r => r.st === '系統沒有'], ['符合', r => r.st === '符合'], ['這次名冊有', r => r.inRun], ['這次名冊沒有', r => N > 0 && !r.inRun], ['有備註', r => notes[r.key] && (notes[r.key][ri] || '') !== '']];
   const fx = (FILTERS.find(x => x[0] === f) || FILTERS[0])[1];
-  const list = T.rows.filter(r => fx(r) && (!q || (r.name + r.caseNo + (r.idNo || '')).includes(q.trim())));
+  const list = rowsV.filter(r => fx(r) && (!q || (r.name + r.caseNo + (r.idNo || '')).includes(q.trim())));
   // 匯出：照原本「10月台西區核銷」的格式（總表：身分證號、姓名、觸發，後面每次核銷一組「金額＋備註」，最新的在最左邊；核銷1～N：身分證號、個案姓名、小計）
   const exportIt = async () => {
     if (!N) return toast('還沒有匯入核銷名冊', true);
@@ -4811,8 +4816,8 @@ function BillRunView({ db, month, user, refresh, picker }) {
     } catch (e) { console.error(e); toast('匯出失敗：' + e.message, true); }
     setBusy(false);
   };
-  const cnt = k => T.rows.filter((FILTERS.find(x => x[0] === k) || FILTERS[0])[1]).length;
-  const lastTot = N ? T.runTot[N - 1] : 0;
+  const cnt = k => rowsV.filter((FILTERS.find(x => x[0] === k) || FILTERS[0])[1]).length;
+  const lastTot = N ? T.runTot[ri] : 0;
   return html`<div class="page">
     <div class="bar">${picker}<span class="sub">每跑一次核銷系統，就把下載的 A碼項目清冊匯進來，跟系統預估金額比</span><span class="grow"></span>
       <label class="btn light" style="cursor:pointer">${busy ? '處理中…' : `匯入第 ${N + 1} 次核銷名冊`}<input type="file" accept=".xlsx,.xls" style="display:none" disabled=${busy} onChange=${e => { importFile(e.target.files[0]); e.target.value = ''; }} /></label>
@@ -4820,16 +4825,17 @@ function BillRunView({ db, month, user, refresh, picker }) {
     <div class="card">
       <div class="brsum">
         <div><span class="sub">系統預估（${rocMonth(month)}）</span><b>$${money(T.expTot)}</b><span class="sub">1700×${B.n1700}　400×${B.n400}${B.n360 ? `　360×${B.n360}` : ''}</span></div>
-        ${T.runs.map((R, i) => { const d = T.runTot[i] - T.expTot; return html`<div class=${i === N - 1 ? 'last' : ''}><span class="sub">第 ${i + 1} 次${R.ver ? `（版號 ${R.ver}）` : ''}</span><b>$${money(T.runTot[i])}</b>
+        ${T.runs.map((R, i) => { const d = T.runTot[i] - T.expTot; return html`<div class=${(i === ri ? 'last' : '') + (N > 1 ? ' brpick' : '')} title=${N > 1 ? '點一下只看這一次' : ''} onClick=${e => { if (!e.target.closest('button')) setRi(i); }}><span class="sub">第 ${i + 1} 次${R.ver ? `（版號 ${R.ver}）` : ''}</span><b>$${money(T.runTot[i])}</b>
           <span class=${d === 0 ? 'ok' : 'bad'}>${d === 0 ? '跟預估一樣' : (d > 0 ? '多 $' : '少 $') + money(Math.abs(d))}</span>
           <span class="sub" title=${R.file}>${R.made || new Date(R.at).toLocaleString('zh-TW', { hour12: false }).slice(0, -3)}　${R.n} 人${Object.keys(R.un || {}).length ? `・${Object.keys(R.un).length} 筆對不到` : ''}</span>
           ${i === N - 1 && html`<${ConfirmBtn} label="刪除這次" cls="light sm" onYes=${() => delRun(i)} />`}</div>`; })}
         ${!N && html`<div class="sub" style="align-self:center">還沒有匯入。到核銷系統下載「A碼項目清冊」Excel，按右上「匯入第 1 次核銷名冊」。也可以匯入自己整理的檔（有「核銷1、核銷2…」工作表的，會一次全部匯入）。</div>`}
       </div>
+      ${N > 1 && html`<div class="brrun"><span class="sub">看哪一次：</span>${T.runs.map((_, i) => html`<button class=${i === ri ? 'on' : ''} onClick=${() => { setRi(i); setBsel(new Set()); }}>第 ${i + 1} 次${i === N - 1 ? '（最新）' : ''}</button>`)}<span class="sub">下面的篩選、狀態、差額和批次備註都跟著這一次</span></div>`}
       <div class="trigbar" style="margin-top:10px">${FILTERS.map(([k]) => html`<button class=${f === k ? 'on' : ''} onClick=${() => setF(k)}>${k}<b>${cnt(k)}</b></button>`)}
         <input class="inp" style="width:180px;margin-left:6px" placeholder="搜尋姓名／編號／身分證" value=${q} onInput=${e => setQ(e.target.value)} /></div>
       ${N > 0 && html`<div class=${'brbatch' + (bn ? ' on' : '')}>
-        <span class="sub">批次備註（第 ${N} 次）：先點原因，再勾個案</span>
+        <span class="sub">批次備註（第 ${ri + 1} 次）：先點原因，再勾個案</span>
         ${[...BILL_NOTE_OPTS, '（清除）'].map(o => html`<button class=${'chip' + (bn === o ? ' on' : '')} onClick=${() => setBn(bn === o ? null : o)}>${o}</button>`)}
         <input class="inp" style="width:120px" placeholder="其他原因…" value=${bcus} onInput=${e => setBcus(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter' && bcus.trim()) setBn(bcus.trim()); }} />
         ${bcus.trim() && bn !== bcus.trim() && html`<button class="chip" onClick=${() => setBn(bcus.trim())}>用「${bcus.trim()}」</button>`}
@@ -4839,10 +4845,10 @@ function BillRunView({ db, month, user, refresh, picker }) {
       </div>`}
       <datalist id="dl-billnote">${BILL_NOTE_OPTS.map(o => html`<option value=${o} />`)}</datalist>
       <div class="tw" style="max-height:560px"><table class="grid brtab"><thead><tr>${bn && html`<th class="bck"><input type="checkbox" title="全選目前列出的" checked=${list.length > 0 && list.every(r => bsel.has(r.key))} onChange=${e => setBsel(s => { const x = new Set(s); list.forEach(r => e.target.checked ? x.add(r.key) : x.delete(r.key)); return x; })} /></th>`}<th>#</th><th>編號</th><th>姓名</th><th>身分證</th><th>觸發</th><th class="num">預估</th>
-        ${T.runs.map((_, i) => html`<th class=${'num' + (i === N - 1 ? ' last' : '')}>第${i + 1}次</th><th class="nt">備註</th>`)}<th class="num">差額</th><th>狀態</th></tr></thead>
+        ${T.runs.map((_, i) => html`<th class=${'num' + (i === ri ? ' last' : '')}>第${i + 1}次</th><th class="nt">備註</th>`)}<th class="num">差額</th><th>狀態</th></tr></thead>
         <tbody>${list.map((r, n) => html`<tr key=${r.key} class=${bn && bsel.has(r.key) ? 'bsel' : ''} onClick=${bn ? e => { if (e.target.tagName !== 'INPUT') tog(r.key); } : undefined} style=${bn ? 'cursor:pointer' : ''}>${bn && html`<td class="bck"><input type="checkbox" checked=${bsel.has(r.key)} onChange=${() => tog(r.key)} /></td>`}<td>${n + 1}</td><td>${r.caseNo || ''}</td><td><b>${r.name}</b></td><td class="sub" style="white-space:nowrap">${r.idNo || ''}</td>
           <td class="wrapcell">${r.trig || '-'}${r.kind ? html` <span class="sub">${r.kind}</span>` : ''}</td><td class="num">${r.exp ? money(r.exp) : html`<span class="sub">0</span>`}</td>
-          ${r.amts.map((a, i) => html`<td class=${'num' + (i === N - 1 ? ' last' : '') + (a !== null && i === N - 1 && a !== r.exp ? ' bad' : '')} title=${r.info[i] ? [r.info[i].codes, r.info[i].notes].filter(Boolean).join('\n') : '這次名冊沒有'}>${a === null ? html`<span class="sub">—</span>` : money(a)}${r.info[i] && r.info[i].notes ? html`<span class="ecode">${r.info[i].notes.replace(/-.*/, '')}</span>` : ''}</td>
+          ${r.amts.map((a, i) => html`<td class=${'num' + (i === ri ? ' last' : '') + (a !== null && i === ri && a !== r.exp ? ' bad' : '')} title=${r.info[i] ? [r.info[i].codes, r.info[i].notes].filter(Boolean).join('\n') : '這次名冊沒有'}>${a === null ? html`<span class="sub">—</span>` : money(a)}${r.info[i] && r.info[i].notes ? html`<span class="ecode">${r.info[i].notes.replace(/-.*/, '')}</span>` : ''}</td>
             <td class="nt"><input class="inp" list="dl-billnote" value=${(notes[r.key] || {})[i] || ''} onBlur=${e => setNote(r.key, i, e.target.value)} onKeyDown=${e => { if (e.key === 'Enter') e.target.blur(); }} /></td>`)}
           <td class=${'num' + (r.diff ? ' bad' : '')}>${r.diff === null ? '' : r.diff > 0 ? '+' + money(r.diff) : r.diff < 0 ? '-' + money(-r.diff) : '0'}</td><td><span class=${'tag ' + (BR_ST[r.st] || '')}>${r.st}</span></td></tr>`)}
         ${N > 0 && html`<tr class="tot">${bn && html`<td></td>`}<td></td><td></td><td><b>合計</b></td><td></td><td></td><td class="num"><b>${money(T.expTot)}</b></td>${T.runTot.map((t, i) => html`<td class="num"><b>${money(t)}</b></td><td></td>`)}<td class="num"><b>${lastTot - T.expTot > 0 ? '+' : ''}${money(lastTot - T.expTot)}</b></td><td></td></tr>`}</tbody></table></div>
