@@ -578,8 +578,6 @@ const SUMMARY_KINDS = [
   {ids:['dup'], label:'同一天多筆'},
   {ids:['meal'], label:'餐別時間異常'},
   {ids:['hours'], label:'服務時數不足'},
-  {ids:['rovl'], label:'與其他服務時間重疊'},
-  {ids:['rgap','rgap09'], label:'與其他服務間隔不足'},
   {ids:['r0107'], label:'BA01與BA07同日'},
 ];
 function buildSummary(items){
@@ -589,6 +587,21 @@ function buildSummary(items){
     const o = (byCode[it.code] = byCode[it.code] || {parts:{}, pairs:[], unused:false, over:null});
     if(pre === 'unused'){ o.unused = true; return; }
     if(pre === 'over'){ o.over = it.msg; return; }
+    // 時間重疊、間隔不足：列出是跟哪個服務（id 格式：類型|日期|本服務@開始|對方服務@開始）
+    if(pre === 'rovl' || pre === 'rgap' || pre === 'rgap09'){
+      // 已經時間重疊的兩項，間隔規則不再重複列
+      if(pre !== 'rovl' && /間隔 時間重疊/.test(it.msg)) return;
+      const p = String(it.id).split('|'), self = String(p[2] || '').split('@')[0], other = String(p[3] || '').split('@')[0];
+      // 兩個服務的那一行都列出來，方便逐項對照
+      [[self, other], [other, self]].forEach(([a, b]) => {
+        if(!a || !b) return;
+        const oa = (byCode[a] = byCode[a] || {parts:{}, pairs:[], unused:false, over:null});
+        const label = pre === 'rovl' ? `與${b}時間重疊` : `與${b}間隔未滿${GAP_MIN_HOURS}小時`;
+        const s = ((oa.rel = oa.rel || {})[label] = (oa.rel[label] || new Set()));
+        if(it.date) s.add(it.date);
+      });
+      return;
+    }
     if(pre === 'usage'){ (o.notes = o.notes || []).push(String(it.msg).replace(/^本月使用：/, '')); return; }
     if(/^plan|^unapproved$/.test(pre)){ (o.notes = o.notes || []).push(String(it.msg).split(it.code + ' ').join('')); return; }
     const k = SUMMARY_KINDS.find(x => x.ids.includes(pre)); if(!k) return;
@@ -604,6 +617,7 @@ function buildSummary(items){
       if(k.pair){ o.pairs.sort((a,b) => a[0].localeCompare(b[0])).forEach(([a,b]) => segs.push(md(a)+'改至'+md(b))); return; }
       const s = o.parts[k.label]; if(s && s.size) segs.push([...s].sort().map(md).join('、') + k.label);
     });
+    Object.entries(o.rel || {}).forEach(([label, s]) => segs.push([...s].sort().map(md).join('、') + label));
     if(o.over) segs.push(o.over);
     return segs.length ? code + '：' + segs.join('；') : null;
   }).filter(Boolean);
