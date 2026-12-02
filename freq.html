@@ -617,6 +617,7 @@ function buildSummary(items){
 // logo：與網頁圖示共用同一張圖（在 <head> 的 appLogo）
 const LOGO = document.getElementById('appLogo').href;
 const SHARED_EMAIL = 'team@careapp-aa02.local';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 function makeConn(url, refreshKey){
   const client = new ConvexClient(url), http = new ConvexHttpClient(url);
   let token = null, inFlight = null, resolveReady;
@@ -624,13 +625,22 @@ function makeConn(url, refreshKey){
   async function fetchToken({forceRefreshToken}){
     if(!forceRefreshToken && token) return token;
     if(inFlight) return inFlight;
-    const rt = localStorage.getItem(refreshKey); if(!rt) return null;
+    if(!localStorage.getItem(refreshKey)) return null;
     inFlight = (async () => {
-      try{
-        const r = await http.action('auth:signIn', {refreshToken: rt});
-        if(r && r.tokens){ token = r.tokens.token; localStorage.setItem(refreshKey, r.tokens.refreshToken); resolveReady(); return token; }
-      }catch(e){ console.error('[換 token 失敗]', url, e); }
-      localStorage.removeItem(refreshKey); token = null; return null;
+      // 同時開了好幾個分頁時，refresh token 可能剛被另一個分頁換新（舊的就失效）：
+      // 換失敗時若發現 localStorage 裡已經是別的分頁換來的新 token，就改用新的再試，不要直接登出
+      for(let i = 0; i < 3; i++){
+        const rt = localStorage.getItem(refreshKey); if(!rt) break;
+        try{
+          const r = await http.action('auth:signIn', {refreshToken: rt});
+          if(r && r.tokens){ token = r.tokens.token; localStorage.setItem(refreshKey, r.tokens.refreshToken); resolveReady(); return token; }
+        }catch(e){ console.error('[換 token 失敗]', url, e); }
+        if(localStorage.getItem(refreshKey) === rt){
+          if(i === 0){ await sleep(1500); continue; }   // 可能只是網路短暫不穩，稍等再試一次
+          localStorage.removeItem(refreshKey); break;
+        }
+      }
+      token = null; return null;
     })().finally(() => { inFlight = null; });
     return inFlight;
   }
@@ -664,7 +674,6 @@ async function restoreSession(){
   const [a, b] = await Promise.all([SRC.fetchToken({forceRefreshToken:false}), FRQ.fetchToken({forceRefreshToken:false})]);
   return !!(a && b);
 }
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 const isFreqFn = name => name.startsWith('freqChecks:');
 async function cq(name, args){
   const conn = isFreqFn(name) ? FRQ : SRC;
