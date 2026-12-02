@@ -792,7 +792,9 @@ function Calendar({month, codes, plan, byCode, std, stdSrc, flagged, onStd, infe
   </div>`;
 }
 
-function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
+function CasePanel({c, month, lite, ignore, userName, onSaved, onNext, toast}){
+  // 左側清單只有摘要（lite）；完整比對結果與原始貼上內容在打開個案時才讀（省資料庫讀取量）
+  const [check, setCheck] = useState(null), [loaded, setLoaded] = useState(false);
   const sysPlan = useMemo(() => sysPlanOf(c), [c]);
   const [recText, setRecText] = useState(''), [planText, setPlanText] = useState(''), [noRecords, setNoRecords] = useState(false);
   const [std, setStd] = useState(null), [stdSrc, setStdSrc] = useState({}), [stdVer, setStdVer] = useState(0), [stdDirty, setStdDirty] = useState(false);
@@ -802,14 +804,19 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
   // 使用者自己動過貼上框之後，就不再用雲端存的內容覆蓋
   const touched = useRef(false);
   const restoreFrom = ch => {
-    const d = (ch && ch.data) || {};
+    const d = (ch && (ch.raw || ch.data)) || {};
     setRecText(d.recText || ''); setPlanText(d.planText || ''); setNoRecords(!!d.noRecords);
   };
 
   useEffect(() => {
-    touched.current = false; restoreFrom(check); setStd(null); setStdDirty(false);
-    const m = {}; ((check && check.data.items) || []).forEach(it => m[it.id] = {status:it.status, note:it.note || ''}); setMarks(m);
+    touched.current = false; restoreFrom(null); setStd(null); setStdDirty(false); setMarks({});
     let off = false;
+    (async () => {
+      try{
+        const full = await cq('freqChecks:getCheck', {caseId:c.id, monthKey:month});
+        if(!off){ setCheck(full ? {...full, data:J(full.data)} : null); setLoaded(true); }
+      }catch(e){ console.error(e); toast('讀取比對結果失敗：'+e.message, true); }
+    })();
     (async () => {
       try{
         const [sd, tm, tmPrev] = await Promise.all([
@@ -844,7 +851,7 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
     if(!check || touched.current) return;
     restoreFrom(check);
     setMarks(m => Object.keys(m).length ? m : Object.fromEntries((check.data.items || []).map(it => [it.id, {status:it.status, note:it.note || ''}])));
-  }, [check && check.updatedAt]);
+  }, [check && (check.updatedAt + '|' + !!check.raw)]);
 
   const parsed = useMemo(() => noRecords ? {rows:[], skipped:[]} : (recText.trim() ? parseRecords(recText) : null), [recText, noRecords]);
   const pasted = useMemo(() => planText.trim() ? parsePlan(planText) : null, [planText]);
@@ -870,7 +877,8 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
   const onMeal = (code, v) => { setMeals(s => ({...s, [code]: v})); setMealSrc(s => ({...s, [code]: 'saved'})); setStdDirty(true); };
 
   const save = async (goNext) => {
-    if(!parsed && !check && !pasted){ toast('請先貼上服務紀錄（或勾選「本月無任何服務紀錄」）', true); return; }
+    if(!loaded){ toast('這位個案的資料還在讀取中，請稍候再儲存', true); return; }
+    if(!parsed && !check && !lite && !pasted){ toast('請先貼上服務紀錄（或勾選「本月無任何服務紀錄」）', true); return; }
     setSaving(true);
     try{
       if(stdDirty){
@@ -884,28 +892,35 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
         status:'ok', note:''}));   // 已改用「各服務統整」，不再逐項標記狀態
       const summary = {total:finalItems.length, pending:finalItems.filter(i => i.status === 'pending').length, anomaly:finalItems.filter(i => i.status === 'anomaly').length};
       const data = {items:finalItems, stats:result ? result.stats : ((check && check.data.stats) || {}), summary, planPasted:!!pasted || !!(check && check.data.planPasted),
-        hasRecords:!!parsed || !!(check && check.data.hasRecords), checkedBy:userName, checkedAt:Date.now(),
-        // 貼上的原始內容也存起來：同一個月再打開會自動帶回，換到下個月才是空的
-        recText: noRecords ? '' : recText, noRecords, planText};
-      const r = await cm('freqChecks:upsertCheck', {caseId:c.id, monthKey:month, data:JSON.stringify(data), expectedUpdatedAt:check ? check.updatedAt : 0});
-      onSaved(c.id, {caseId:c.id, monthKey:month, data, updatedAt:r.updatedAt});
+        hasRecords:!!parsed || !!(check && check.data.hasRecords), checkedBy:userName, checkedAt:Date.now()};
+      // 貼上的原始內容另外存：同一個月再打開會自動帶回，換到下個月才是空的
+      const raw = {recText: noRecords ? '' : recText, planText, noRecords};
+      const r = await cm('freqChecks:upsertCheck', {caseId:c.id, monthKey:month, data:JSON.stringify(data), raw, expectedUpdatedAt:verOf()});
+      setCheck({caseId:c.id, monthKey:month, data, raw, updatedAt:r.updatedAt});
+      onSaved(c.id, liteOf(data, r.updatedAt));
       toast('已儲存');
       if(goNext) onNext();
     }catch(e){ console.error(e); toast('儲存失敗：'+e.message, true); }
     setSaving(false);
   };
 
-  // 刪除已儲存的服務紀錄原文（檢核結果與標記保留）
-  const savedRec = !!(check && (check.data.recText || check.data.noRecords));
+  const verOf = () => check ? check.updatedAt : (lite ? lite.updatedAt : 0);
+  const liteOf = (data, updatedAt) => ({caseId:c.id, monthKey:month, updatedAt,
+    data:{summary:data.summary || {}, checkedBy:data.checkedBy || '', checkedAt:data.checkedAt || 0, hasRecords:!!data.hasRecords}});
+  // 刪除已儲存的服務紀錄原文（檢核結果保留）
+  const savedRec = !!(check && ((check.raw && (check.raw.recText || check.raw.noRecords)) || check.data.recText || check.data.noRecords));
   const deleteSavedRec = async () => {
+    if(!loaded) return;
     if(!confirm(`確定刪除已儲存的 ${+month.split('-')[1]} 月服務紀錄？\n（檢核結果與已標記的狀態會保留）`)) return;
     touched.current = true; setRecText(''); setNoRecords(false);
     if(!savedRec) return;
     setSaving(true);
     try{
-      const data = {...check.data, recText:'', noRecords:false};
-      const r = await cm('freqChecks:upsertCheck', {caseId:c.id, monthKey:month, data:JSON.stringify(data), expectedUpdatedAt:check.updatedAt});
-      onSaved(c.id, {caseId:c.id, monthKey:month, data, updatedAt:r.updatedAt});
+      const data = {...check.data}; delete data.recText; delete data.noRecords; delete data.planText;
+      const raw = {recText:'', noRecords:false, planText:(check.raw && check.raw.planText) || check.data.planText || ''};
+      const r = await cm('freqChecks:upsertCheck', {caseId:c.id, monthKey:month, data:JSON.stringify(data), raw, expectedUpdatedAt:verOf()});
+      setCheck({caseId:c.id, monthKey:month, data, raw, updatedAt:r.updatedAt});
+      onSaved(c.id, liteOf(data, r.updatedAt));
       toast('已刪除儲存的服務紀錄');
     }catch(e){ console.error(e); toast('刪除失敗：'+e.message, true); }
     setSaving(false);
@@ -935,7 +950,7 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
   return html`<div>
     <div class="card" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start">
       <div><h2>${c.name}</h2><div class="sub">${c.idNo} · 個管：${c.careManager || '—'}${c.region ? ' · '+c.region : ''}${c.contactName ? ' · 聯絡人：'+c.contactName+' '+c.contactPhone : ''}</div>
-        ${check && html`<div class="sub" style="margin-top:4px">上次比對：${check.data.checkedBy || ''} ${new Date(check.data.checkedAt || check.updatedAt).toLocaleString('zh-TW')}</div>`}</div>
+        ${(check || lite) && html`<div class="sub" style="margin-top:4px">上次比對：${(check || lite).data.checkedBy || ''} ${new Date((check || lite).data.checkedAt || (check || lite).updatedAt).toLocaleString('zh-TW')}</div>`}</div>
       <div style="display:flex;gap:8px"><button class="btn light" disabled=${saving} onClick=${() => save(false)}>儲存</button><button class="btn" disabled=${saving} onClick=${() => save(true)}>儲存並下一位 →</button></div>
     </div>
 
@@ -977,7 +992,10 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
   </div>`;
 }
 
-function AnomalyView({cases, checks, month, cms}){
+function AnomalyView({cases, month, cms}){
+  // 完整比對結果只有這個分頁需要，打開分頁時才讀
+  const [checks, setChecks] = useState({});
+  useEffect(() => { (async () => { try{ const rows = await cq('freqChecks:listByMonth', {monthKey:month}); const o = {}; rows.forEach(r => o[r.caseId] = {...r, data:J(r.data)}); setChecks(o); }catch(e){ console.error(e); } })(); }, [month]);
   const [cmF, setCmF] = useState('全部'), [incPending, setIncPending] = useState(false);
   const caseMap = useMemo(() => { const o = {}; cases.forEach(c => o[c.id] = c); return o; }, [cases]);
   const rows = [];
@@ -1023,7 +1041,11 @@ function App(){
     setLoading(false);
   };
   const loadChecks = async mk => {
-    try{ const rows = await cq('freqChecks:listByMonth', {monthKey:mk}); const o = {}; rows.forEach(r => o[r.caseId] = {...r, data:J(r.data)}); setChecks(o); }
+    try{
+      // 一次性資料搬移（替舊資料補上摘要），做過就記在這台電腦，不再呼叫
+      if(!localStorage.getItem('freqSlimV1')){ try{ await cm('freqChecks:migrateSlim', {}); localStorage.setItem('freqSlimV1', '1'); }catch(e){ console.warn('[資料搬移]', e); } }
+      const rows = await cq('freqChecks:listSummaryByMonth', {monthKey:mk}); const o = {}; rows.forEach(r => o[r.caseId] = {...r, data:J(r.data)}); setChecks(o);
+    }
     catch(e){ console.error(e); toast('載入比對結果失敗：'+e.message, true); }
   };
   useEffect(() => { if(authed) loadCases(); }, [authed]);
@@ -1055,7 +1077,7 @@ function App(){
       <button class="btn light" disabled=${loading} onClick=${() => { loadCases(); loadChecks(month); }}>${loading ? '載入中…' : '重新整理'}</button>
       <span class="sub">${userName}</span>
     </div>
-    ${tab === 'anomaly' ? html`<${AnomalyView} cases=${cases} checks=${checks} month=${month} cms=${cms} />` : html`<div class="wrap">
+    ${tab === 'anomaly' ? html`<${AnomalyView} cases=${cases} month=${month} cms=${cms} />` : html`<div class="wrap">
       <div class="side">
         <input class="inp" style="width:100%;margin-bottom:6px" placeholder="搜尋姓名或身分證" value=${search} onInput=${e => setSearch(e.target.value)} />
         <select class="inp" style="width:100%;margin-bottom:8px" value=${stF} onChange=${e => setStF(e.target.value)}>${['全部','未比對','待確認','完成'].map(x => html`<option>${x}</option>`)}</select>
@@ -1066,7 +1088,7 @@ function App(){
           <input class="inp" style="width:100%;margin-top:6px" value=${ignore.join(', ')} onChange=${e => { const v = e.target.value.split(/[,，\s]+/).filter(Boolean); setIgnore(v); localStorage.setItem('freqIgnore', JSON.stringify(v)); }} />
           <div class="sub">用逗號分隔，例：BA20（只存在這台電腦）；留空＝全部都比對</div></details>
       </div>
-      <div>${sel ? html`<${CasePanel} key=${sel.id+month} c=${sel} month=${month} check=${checks[sel.id]} ignore=${ignore} userName=${userName}
+      <div>${sel ? html`<${CasePanel} key=${sel.id+month} c=${sel} month=${month} lite=${checks[sel.id]} ignore=${ignore} userName=${userName}
           onSaved=${(id, ch) => setChecks(o => ({...o, [id]: ch}))} onNext=${goNext} toast=${toast} />`
         : html`<div class="card empty">從左邊選一位個案開始。<br/><br/>流程：在衛福部系統查詢服務紀錄 → 全選複製 → 貼上 → 確認標記的項目 → 儲存並下一位</div>`}</div>
     </div>`}
