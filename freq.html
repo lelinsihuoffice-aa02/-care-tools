@@ -748,9 +748,15 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
   const [meals, setMeals] = useState({}), [mealSrc, setMealSrc] = useState({}), [mealAuto, setMealAuto] = useState({}), [freqText, setFreqText] = useState({});
   const [marks, setMarks] = useState({}), [saving, setSaving] = useState(false);
   const recRef = useRef();
+  // 使用者自己動過貼上框之後，就不再用雲端存的內容覆蓋
+  const touched = useRef(false);
+  const restoreFrom = ch => {
+    const d = (ch && ch.data) || {};
+    setRecText(d.recText || ''); setPlanText(d.planText || ''); setNoRecords(!!d.noRecords);
+  };
 
   useEffect(() => {
-    setRecText(''); setPlanText(''); setNoRecords(false); setStd(null); setStdDirty(false);
+    touched.current = false; restoreFrom(check); setStd(null); setStdDirty(false);
     const m = {}; ((check && check.data.items) || []).forEach(it => m[it.id] = {status:it.status, note:it.note || ''}); setMarks(m);
     let off = false;
     (async () => {
@@ -781,6 +787,13 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
     setTimeout(() => recRef.current && recRef.current.focus(), 50);
     return () => { off = true; };
   }, [c.id, month]);
+
+  // 個案清單先打開、比對結果晚一點才載入時，補帶入已儲存的服務紀錄
+  useEffect(() => {
+    if(!check || touched.current) return;
+    restoreFrom(check);
+    setMarks(m => Object.keys(m).length ? m : Object.fromEntries((check.data.items || []).map(it => [it.id, {status:it.status, note:it.note || ''}])));
+  }, [check && check.updatedAt]);
 
   const parsed = useMemo(() => noRecords ? {rows:[], skipped:[]} : (recText.trim() ? parseRecords(recText) : null), [recText, noRecords]);
   const pasted = useMemo(() => planText.trim() ? parsePlan(planText) : null, [planText]);
@@ -819,7 +832,9 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
         status:markOf(it).status || 'pending', note:markOf(it).note || ''}));
       const summary = {total:finalItems.length, pending:finalItems.filter(i => i.status === 'pending').length, anomaly:finalItems.filter(i => i.status === 'anomaly').length};
       const data = {items:finalItems, stats:result ? result.stats : ((check && check.data.stats) || {}), summary, planPasted:!!pasted || !!(check && check.data.planPasted),
-        hasRecords:!!parsed || !!(check && check.data.hasRecords), checkedBy:userName, checkedAt:Date.now()};
+        hasRecords:!!parsed || !!(check && check.data.hasRecords), checkedBy:userName, checkedAt:Date.now(),
+        // 貼上的原始內容也存起來：同一個月再打開會自動帶回，換到下個月才是空的
+        recText: noRecords ? '' : recText, noRecords, planText};
       const r = await cm('freqChecks:upsertCheck', {caseId:c.id, monthKey:month, data:JSON.stringify(data), expectedUpdatedAt:check ? check.updatedAt : 0});
       onSaved(c.id, {caseId:c.id, monthKey:month, data, updatedAt:r.updatedAt});
       toast(summary.pending ? `已儲存（還有 ${summary.pending} 項待確認）` : '已儲存');
@@ -828,8 +843,40 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
     setSaving(false);
   };
 
-  const onPasteRec = e => { setNoRecords(false); const t = tableFromClipboard(e); if(t != null){ e.preventDefault(); setRecText(t); } };
-  const onPastePlan = e => { const t = tableFromClipboard(e); if(t != null){ e.preventDefault(); setPlanText(p => p.trim() ? p + '\n' + t : t); } };
+  // 刪除已儲存的服務紀錄原文（檢核結果與標記保留）
+  const savedRec = !!(check && (check.data.recText || check.data.noRecords));
+  const deleteSavedRec = async () => {
+    if(!confirm(`確定刪除已儲存的 ${+month.split('-')[1]} 月服務紀錄？\n（檢核結果與已標記的狀態會保留）`)) return;
+    touched.current = true; setRecText(''); setNoRecords(false);
+    if(!savedRec) return;
+    setSaving(true);
+    try{
+      const data = {...check.data, recText:'', noRecords:false};
+      const r = await cm('freqChecks:upsertCheck', {caseId:c.id, monthKey:month, data:JSON.stringify(data), expectedUpdatedAt:check.updatedAt});
+      onSaved(c.id, {caseId:c.id, monthKey:month, data, updatedAt:r.updatedAt});
+      toast('已刪除儲存的服務紀錄');
+    }catch(e){ console.error(e); toast('刪除失敗：'+e.message, true); }
+    setSaving(false);
+  };
+
+  // 服務紀錄超過 100 筆時衛福部會分頁（項次重新從 1 編號）：每貼一頁就接在後面，不會蓋掉前一頁。
+  // 框裡已經有的同一行（同項次、同內容）會略過，避免同一頁不小心貼兩次。
+  // 若先全選框裡的文字再貼上，則視為重新貼上（取代）。
+  const onPasteRec = e => {
+    touched.current = true; setNoRecords(false);
+    const t = tableFromClipboard(e); if(t == null) return;
+    e.preventDefault();
+    const ta = e.target, all = ta && ta.value && ta.selectionStart === 0 && ta.selectionEnd === ta.value.length;
+    setRecText(prev => {
+      if(!prev.trim() || all) return t;
+      const have = new Set(prev.split(/\r?\n/).map(l => l.trim()).filter(Boolean));
+      const add = t.split(/\r?\n/).filter(l => l.trim() && !have.has(l.trim()));
+      if(!add.length){ toast('這一頁的內容已經貼過了'); return prev; }
+      toast(`已接在後面，新增 ${add.length} 行`);
+      return prev.replace(/\s+$/, '') + '\n' + add.join('\n');
+    });
+  };
+  const onPastePlan = e => { touched.current = true; const t = tableFromClipboard(e); if(t != null){ e.preventDefault(); setPlanText(p => p.trim() ? p + '\n' + t : t); } };
   const planChips = Object.values(sysPlan).filter(p => !ignore.includes(p.code));
   const pendingCount = items.filter(it => markOf(it).status === 'pending').length;
 
@@ -846,19 +893,21 @@ function CasePanel({c, month, check, ignore, userName, onSaved, onNext, toast}){
       <div class="plan">${planChips.length ? planChips.map(p => html`<span class="pchip"><b>${p.code}</b> ${p.name} ${p.quota != null ? '×'+p.quota : ''}</span>`) : html`<span class="sub">本系統尚未設定核定項目</span>`}</div>
       <details style="margin-top:10px" open=${!!planText}>
         <summary>貼上衛福部核定計畫頁面（選填，可一次貼多個計畫頁）</summary>
-        <textarea class="paste" style="margin-top:8px" placeholder="在衛福部系統的核定頁面全選表格 → 複製 → 貼在這裡" value=${planText} onPaste=${onPastePlan} onInput=${e => setPlanText(e.target.value)}></textarea>
+        <textarea class="paste" style="margin-top:8px" placeholder="在衛福部系統的核定頁面全選表格 → 複製 → 貼在這裡" value=${planText} onPaste=${onPastePlan} onInput=${e => { touched.current = true; setPlanText(e.target.value); }}></textarea>
         ${planText.trim() && html`<div class="sub">${pasted ? `辨識到 ${Object.keys(pasted).length} 個服務項目，本月比對以衛福部核定為準（同一服務在多頁出現時取最大數量）` : '⚠️ 沒有辨識到服務項目，請確認是否貼到核定表格'}</div>`}
       </details>
     </div>
 
     <div class="card">
       <div class="steps"><span class="num">2</span><h3 style="margin:0">貼上 ${+month.split('-')[1]} 月服務紀錄</h3></div>
-      <textarea ref=${recRef} class="paste" placeholder="在衛福部系統查詢這位個案的服務紀錄 → 全選表格 → 複製 → 貼在這裡（Ctrl+V）"
-        value=${recText} onPaste=${onPasteRec} onInput=${e => setRecText(e.target.value)}></textarea>
+      <textarea ref=${recRef} class="paste" placeholder="在衛福部系統查詢這位個案的服務紀錄 → 全選表格 → 複製 → 貼在這裡（Ctrl+V）。超過 100 筆有分頁時，每一頁依序貼上即可，會自動接在後面"
+        value=${recText} onPaste=${onPasteRec} onInput=${e => { touched.current = true; setRecText(e.target.value); }}></textarea>
       <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:6px">
-        <label class="sub"><input type="checkbox" checked=${noRecords} onChange=${e => { setNoRecords(e.target.checked); if(e.target.checked) setRecText(''); }} /> 本月無任何服務紀錄</label>
+        <label class="sub"><input type="checkbox" checked=${noRecords} onChange=${e => { touched.current = true; setNoRecords(e.target.checked); if(e.target.checked) setRecText(''); }} /> 本月無任何服務紀錄</label>
         ${parsed && !noRecords && html`<span class="sub">辨識 ${parsed.rows.length} 筆${result && result.outMonth ? `（其中 ${result.outMonth} 筆不是 ${month} 已略過）` : ''}${parsed.skipped.length ? `，⚠️ ${parsed.skipped.length} 行無法辨識` : ''}</span>`}
-        ${recText && html`<button class="btn light" style="padding:3px 10px;font-size:12px" onClick=${() => setRecText('')}>清除</button>`}
+        ${savedRec ? html`<button class="btn light" style="padding:3px 10px;font-size:12px;color:var(--red)" disabled=${saving} onClick=${deleteSavedRec}>刪除已存紀錄</button>`
+          : recText && html`<button class="btn light" style="padding:3px 10px;font-size:12px" onClick=${() => { touched.current = true; setRecText(''); }}>清除</button>`}
+        ${savedRec && !touched.current && html`<span class="sub">（已儲存的 ${+month.split('-')[1]} 月紀錄，換月份後不會帶入）</span>`}
       </div>
       ${parsed && !noRecords && parsed.skipped.length ? html`<details style="margin-top:6px"><summary class="sub" style="cursor:pointer;color:var(--org)">查看無法辨識的 ${parsed.skipped.length} 行</summary>
         <div class="sub" style="white-space:pre-wrap;font-size:12px;margin-top:4px;max-height:200px;overflow:auto">${parsed.skipped.join('\n')}</div></details>` : ''}
