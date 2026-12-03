@@ -1104,7 +1104,8 @@ function App(){
       </div>
       <div>${sel ? html`<${CasePanel} key=${sel.id+month} c=${sel} month=${month} lite=${checks[sel.id]} ignore=${ignore} userName=${userName}
           onSaved=${(id, ch) => setChecks(o => ({...o, [id]: ch}))} onNext=${goNext} toast=${toast} />`
-        : html`<div class="card empty">從左邊選一位個案開始。<br/><br/>流程：在衛福部系統查詢服務紀錄 → 全選複製 → 貼上 → 確認標記的項目 → 儲存並下一位</div>`}</div>
+        : html`<div class="card empty">從左邊選一位個案開始。<br/><br/>流程：在衛福部系統查詢服務紀錄 → 全選複製 → 貼上 → 確認標記的項目 → 儲存並下一位
+          <br/><br/><span style="font-size:12px">資料只保留「這個月＋上個月」，更早月份的比對結果與貼上的服務紀錄，每天凌晨會自動從資料庫刪除</span></div>`}</div>
     </div>`}
     ${toastMsg && html`<div class="toast" style=${{background: toastMsg.err ? 'var(--red)' : 'var(--ok)'}}>${toastMsg.msg}</div>`}
   </div>`;
