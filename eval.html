@@ -2588,7 +2588,7 @@ function summaryTplSpec(aoa, month, db) {
   return { rows, merges: [`C${start}:L${start}`], keepTpl: true, keepFormulas: true, shift: { from, delta } };
 }
 // Word：範本表格的列（依原檔順序）→ 每個月一張表，月與月之間「分頁符號」（跟原檔一樣）
-function fillDocTpl(docXml, blocks) {
+function fillDocTpl(docXml, blocks, shell) {
   const tbl = docXml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/)[0];
   const pre = tbl.match(/^<w:tbl>(<w:tblPr>[\s\S]*?<\/w:tblPr><w:tblGrid>[\s\S]*?<\/w:tblGrid>)/)[1];
   const rowTpl = tbl.match(/<w:tr>[\s\S]*?<\/w:tr>/g);
@@ -2607,8 +2607,51 @@ function fillDocTpl(docXml, blocks) {
       return '<w:tc>' + inner.replace('{{T}}', txt(v)).split('</w:t></w:r><w:r><w:br/></w:r><w:r>').join(`</w:t></w:r><w:r>${rpr}<w:br/></w:r><w:r>${rpr}`) + '</w:tc>';
     });
   };
-  const body = blocks.map(rows => `<w:tbl>${pre}${rows.map(r => row(r.kind, r.cells)).join('')}</w:tbl>`).join(sep);
+  // 區塊可以是範本列（新格式），也可以是 { raw: 原檔表格 XML }（舊月份照匯入的原檔一模一樣）
+  const tblXml = rows => rows.raw ? rows.raw : `<w:tbl>${pre}${rows.map(r => row(r.kind, r.cells)).join('')}</w:tbl>`;
+  if (shell) return shell.head + shell.pre + blocks.map(tblXml).join(shell.sep) + shell.post + shell.sect + '</w:body></w:document>';
+  const body = blocks.map(tblXml).join(sep);
   return docXml.slice(0, docXml.indexOf('<w:body>') + 8) + body + sect + '</w:body></w:document>';
+}
+// 原檔 Excel 當底：舊月份工作表原封不動；系統月份把數字填進原檔同名工作表（沒有就複製 src 那張再加進去）
+// files：{ 路徑: 文字內容 }（只放要改的 xml）；outs：[{ name, src, spec }]，spec 為 null 代表照原檔
+function origXlsxEdit(files, outs, fill) {
+  const wb = files['xl/workbook.xml'], rels = files['xl/_rels/workbook.xml.rels'];
+  const relT = {}; for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) { const id = (m[0].match(/Id="([^"]+)"/) || [])[1], t = (m[0].match(/Target="([^"]+)"/) || [])[1]; relT[id] = t.replace(/^\/?xl\//, '').replace(/^\//, ''); }
+  const sheets = [...wb.matchAll(/<sheet\b[^>]*\/>/g)].map(m => ({ name: xmlUnesc((m[0].match(/name="([^"]*)"/) || [])[1]), rid: (m[0].match(/r:id="([^"]+)"/) || [])[1] }))
+    .map(x => ({ ...x, path: 'xl/' + relT[x.rid] }));
+  const byName = Object.fromEntries(sheets.map(x => [x.name, x]));
+  const out = {}, add = []; let maxId = Math.max(0, ...[...wb.matchAll(/sheetId="(\d+)"/g)].map(m => +m[1])), n = sheets.length;
+  for (const o of outs) {
+    if (!o.spec) continue;
+    const ex = byName[o.name];
+    if (ex) { out[ex.path] = fill(files[ex.path], o.spec); continue; }
+    const src = byName[o.src] || sheets[sheets.length - 1]; if (!src) continue;
+    const base = files[src.path].replace(/\s*r:id="[^"]*"/g, '').replace(/<drawing\/>|<legacyDrawing\/>/g, '').replace(/\stabSelected="1"/, '');
+    const path = `xl/worksheets/sheet_x${++n}.xml`, rid = `rIdX${n}`;
+    out[path] = fill(base, o.spec); add.push({ name: o.name, rid, path, id: ++maxId });
+  }
+  let w = wb.replace(/<calcPr\b[^>]*\/>/, '<calcPr calcId="191029" fullCalcOnLoad="1"/>');
+  if (!/<calcPr/.test(w)) w = w.replace('</sheets>', '</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/>');
+  if (add.length) w = w.replace('</sheets>', add.map(a => `<sheet name="${xmlEsc(a.name)}" sheetId="${a.id}" r:id="${a.rid}"/>`).join('') + '</sheets>');
+  out['xl/workbook.xml'] = w;
+  out['xl/_rels/workbook.xml.rels'] = rels.replace(/<Relationship\b[^>]*calcChain[^>]*\/>/, '').replace('</Relationships>', add.map(a => `<Relationship Id="${a.rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="${a.path.slice(3)}"/>`).join('') + '</Relationships>');
+  out['[Content_Types].xml'] = files['[Content_Types].xml'].replace(/<Override\b[^>]*calcChain[^>]*\/>/, '').replace('</Types>', add.map(a => `<Override PartName="/${a.path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '</Types>');
+  return { files: out, drop: ['xl/calcChain.xml'], sheets: sheets.map(x => x.name).concat(add.map(a => a.name)) };
+}
+const xmlUnesc = s => String(s || '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+// 原檔 Word：找出最外層的表格（每個月一張），以及表格之間的分隔（分頁）、文件開頭結尾，用來原樣組回去
+function wordTopTables(docXml) {
+  const out = [], re = /<w:tbl>|<\/w:tbl>/g; let d = 0, st = 0, m;
+  while ((m = re.exec(docXml))) { if (m[0] === '<w:tbl>') { if (!d++) st = m.index; } else if (!--d) out.push({ s: st, e: m.index + 8 }); }
+  return out.map(t => { const xml = docXml.slice(t.s, t.e), txt = xml.slice(0, 6000).replace(/<[^>]+>/g, ''), mm = txt.match(/(\d{3})\s*年\s*(\d{1,2})\s*月/);
+    return { ...t, xml, month: mm ? `${+mm[1] + 1911}-${pad(+mm[2])}` : null }; });
+}
+function wordShell(docXml) {
+  const T = wordTopTables(docXml), b = docXml.indexOf('<w:body>') + 8, si = docXml.lastIndexOf('<w:sectPr'), se = docXml.lastIndexOf('</w:body>');
+  if (!T.length || si < 0) return null;
+  return { head: docXml.slice(0, b), pre: docXml.slice(b, T[0].s), sep: T.length > 1 ? docXml.slice(T[0].e, T[1].s) : '<w:p/><w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+    post: docXml.slice(T[T.length - 1].e, si), sect: docXml.slice(si, se), tables: T };
 }
 // 派案統計一個月 → 範本列（0 標題、1 表頭、2 個案、3 總計、4 指定/輪派、5 名單）
 function dispatchDocRows(d) {
@@ -3515,6 +3558,7 @@ function reportAoa(key, month, db) {
 }
 // ---- 照原檔格式匯出（範本在 tpl.js） ----
 const b64bytes = b64 => Uint8Array.from(atob(b64), ch => ch.charCodeAt(0));
+const bytesB64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 async function loadXlsxTpl(name) {
   const JSZip = (await import(JSZIP_URL)).default, zip = await JSZip.loadAsync(b64bytes(EXPORT_TPL[name]));
   const names = JSON.parse(await zip.file('names.json').async('string')), sheets = {};
@@ -3528,9 +3572,12 @@ async function writeTplXlsx(tplName, outs, fileName) {
   for (const [k, v] of Object.entries(files)) zip.file(k, v);
   downloadBlob(await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), fileName);
 }
-async function writeTplDocx(tplName, blocks, fileName) {
-  const JSZip = (await import(JSZIP_URL)).default, zip = await JSZip.loadAsync(b64bytes(EXPORT_TPL[tplName]));
-  zip.file('word/document.xml', fillDocTpl(await zip.file('word/document.xml').async('string'), blocks));
+async function writeTplDocx(tplName, blocks, fileName, baseB64) {
+  // baseB64：匯入的原檔。有的話用原檔當底（字型、樣式、分頁都跟原檔一樣），舊月份的表格原封不動，新月份用範本格式
+  const JSZip = (await import(JSZIP_URL)).default, tplXml = await (await JSZip.loadAsync(b64bytes(EXPORT_TPL[tplName]))).file('word/document.xml').async('string');
+  const zip = await JSZip.loadAsync(b64bytes(baseB64 || EXPORT_TPL[tplName]));
+  const shell = baseB64 ? wordShell(await zip.file('word/document.xml').async('string')) : null;
+  zip.file('word/document.xml', fillDocTpl(tplXml, blocks, shell));
   downloadBlob(await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), fileName);
 }
 // 檔名照原本的檔案（不要改名）
@@ -5981,14 +6028,18 @@ function StatReport({ db, month, user, refresh, rkey: key, picker }) {
     if (!f) return; setBusy(true);
     try {
       let got;
-      if (key === 'statDispatch' || key === 'statCase') got = wordTablesByMonth(await readWordTables(await f.arrayBuffer()));
+      let srcB64 = null;
+      if (key === 'statDispatch' || key === 'statCase') { const buf = await f.arrayBuffer(); got = wordTablesByMonth(await readWordTables(buf)); if (buf.byteLength < 650000) srcB64 = bytesB64(new Uint8Array(buf)); }
       else {
-        const w = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+        const buf = await f.arrayBuffer(); if (key === 'statCms' && buf.byteLength < 650000) srcB64 = bytesB64(new Uint8Array(buf));
+        const w = XLSX.read(buf, { type: 'array' });
         const sheets = Object.fromEntries(w.SheetNames.map(n => [n, sheetAoa(w.Sheets[n])]));
         got = key === 'statAnnual' ? parseAnnualBook(sheets, y) : parseMonthSheets(sheets, y);
       }
       const ks = Object.keys(got).sort(); if (!ks.length) throw new Error('檔案裡找不到月份（標題或工作表名稱要有「115年1月」或「01月」）');
       await call('m', 'data:saveKv', { key: kvKey, d: JSON.stringify({ months: { ...hist, ...got } }), by: user });
+      // 原檔也存起來，匯出時舊月份照原檔一模一樣（只留最新匯入的那一份）
+      if (srcB64) await call('m', 'data:saveKv', { key: kvKey + ':src', d: JSON.stringify({ b64: srcB64, name: f.name, at: Date.now() }), by: user });
       await refresh(); toast(`已匯入 ${ks.map(rocMonth).join('、')}`);
     } catch (e) { console.error(e); toast('匯入失敗：' + e.message, true); }
     setBusy(false);
@@ -5999,9 +6050,25 @@ function StatReport({ db, month, user, refresh, rkey: key, picker }) {
       if (key === 'statDispatch' || key === 'statCase') {
         // 照原本 Word 的表格格式；每個月一張表，月與月之間分頁
         const kind = key === 'statDispatch' ? 'dispatch' : 'case';
-        const blocks = months.map(mk => hasSys(mk) ? (kind === 'dispatch' ? dispatchDocRows(dispatchStatMonth(mk, db)) : caseDocRows(caseStatMonth(mk, db))) : hist[mk] ? histDocRows(hist[mk], kind) : null).filter(Boolean);
+        // 有存原檔：用匯入資料的月份（11 月以前）直接放原檔那張表，一模一樣；系統月份用新格式
+        const src = db.kv[kvKey + ':src'], JSZip = (await import(JSZIP_URL)).default;
+        const orig = src && src.b64 ? wordTopTables(await (await JSZip.loadAsync(b64bytes(src.b64))).file('word/document.xml').async('string')) : [];
+        const rawOf = mk => (orig.find(t => t.month === mk) || {}).xml;
+        const blocks = months.map(mk => hasSys(mk) ? (kind === 'dispatch' ? dispatchDocRows(dispatchStatMonth(mk, db)) : caseDocRows(caseStatMonth(mk, db))) : hist[mk] ? (rawOf(mk) ? { raw: rawOf(mk) } : histDocRows(hist[mk], kind)) : null).filter(Boolean);
         if (!blocks.length) throw new Error('今年還沒有資料');
-        await writeTplDocx(kind === 'dispatch' ? 'docDispatch' : 'docCase', blocks, kind === 'dispatch' ? `1.${yy}年New新案統計-台西區.docx` : `3.${yy}年總人數統計-台西區.docx`);
+        await writeTplDocx(kind === 'dispatch' ? 'docDispatch' : 'docCase', blocks, kind === 'dispatch' ? `1.${yy}年New新案統計-台西區.docx` : `3.${yy}年總人數統計-台西區.docx`, orig.length ? src.b64 : null);
+      } else if (key === 'statCms' && (db.kv[kvKey + ':src'] || {}).b64) {
+        // 有存匯入的原檔：用原檔當底，匯入資料的月份（11 月以前）工作表原封不動；系統月份把數字填進原檔同名工作表（沒有就照 10月 複製一張）
+        const src = db.kv[kvKey + ':src'], JSZip = (await import(JSZIP_URL)).default, zip = await JSZip.loadAsync(b64bytes(src.b64));
+        const need = ['xl/workbook.xml', 'xl/_rels/workbook.xml.rels', '[Content_Types].xml'], files = {};
+        for (const k of Object.keys(zip.files)) if (need.includes(k) || /^xl\/worksheets\/[^/]+\.xml$/.test(k)) files[k] = await zip.file(k).async('string');
+        const ds = dateStyleIds(await zip.file('xl/styles.xml').async('string'));
+        const outs = months.map(mk => { if (!hasSys(mk) && hist[mk]) return { name: `${mk.slice(5)}月`, spec: null };
+          const aoa = fillRows(cmsSheetAoa(mk, db)); return { name: `${mk.slice(5)}月`, src: '10月', spec: { rows: Array.from({ length: Math.max(aoa.length, 43) }, (_, i) => ({ r: i + 1, tr: i + 1, vals: aoa[i] || [] })), keepTpl: true, keepFormulas: true, extendTpl: true, dateStyles: ds } }; });
+        const R = origXlsxEdit(files, outs, fillTplSheet);
+        for (const [k, v] of Object.entries(R.files)) zip.file(k, v);
+        for (const k of R.drop) zip.remove(k);
+        downloadBlob(await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `2.${yy}年New新案統計數據-台西區.xlsx`);
       } else if (key === 'statCms') {
         // 照原檔 10月 工作表的格式（框線、字型、列高、合併、SUM 公式）
         await writeTplXlsx('cms', months.map(mk => { const aoa = fillRows(hasSys(mk) || !hist[mk] ? cmsSheetAoa(mk, db) : hist[mk]);
