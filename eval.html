@@ -3634,6 +3634,9 @@ const CASE_FIELDS = [
 const CASE_DATES = [['applyDate', '申請日期'], ['openDate', '開案日期']];
 const EVENT_DATES = [['referA', '轉介(指派)A單位日期'], ['assess', '照專評估日期'], ['discharge', '出院日期'], ['visit', '個管訪視日期'],
   ['supervisor', '督導審核日期／上下午'], ['submit', '照顧計畫送審日期'], ['approve', '照專簽審日期／上下午'], ['referB', '照會B單位日期'], ['bFirst', 'B單位第一次提供服務日期']];
+// 換月份時從上一筆紀錄複製的「總表」欄位：各項日期（含上下午）、服務代碼、服務單位。
+// 觸發、核銷金額、評鑑報表填的欄位（逾期原因、派案機制、追蹤結果…）每個月不同，不複製
+const CARRY_KEYS = new Set([...EVENT_DATES.map(([k]) => k), 'supervisorTime', 'approveTime', 'codes', 'services']);
 // 重開案時從舊個案帶入的基本資料
 const BASE_COPY = ['name', 'gender', 'idNo', 'careManager', 'birth', 'identity', 'living', 'dementia', 'disability', 'disLevel', 'area', 'address', 'contact', 'phone'];
 const NEW_TRIGGERS = TRIGGERS.filter(isNewTrigger);
@@ -3871,7 +3874,23 @@ function CaseEditor({ db, month, user, id, onClose, refresh, draft }) {
     if (!c.careManager || c.careManager === autoCm.current) { autoCm.current = s; if (c.careManager !== s) setC(v => ({ ...v, careManager: s })); } }, [c.address]);
   const [em, setEm] = useState(draft ? draft.em : month);
   const evOrig = useMemo(() => db.events.find(e => e.caseId === curId && e.month === em) || null, [db, curId, em]);
-  const [ev, setEv] = useState(() => draft && draft.ev ? draft.ev : ({ ...(evOrig || {}), services: { ...((evOrig || {}).services || {}) } }));
+  // 到了新的月份：這個月還沒填的總表欄位（日期、服務代碼、服務單位），自動從上一筆紀錄複製過來；這個月才重新開案的不帶上一次開案的資料
+  const carried = useRef([]);
+  const withCarry = eo => {
+    const base = { ...(eo || {}), services: { ...((eo || {}).services || {}) } }; carried.current = [];
+    if (!curId || isNewTrigger(normTrigger(base.trigger))) return base;
+    const pe = db.events.filter(e => e.caseId === curId && e.month < em).sort((a, b) => b.month.localeCompare(a.month))[0];
+    if (!pe) return base;
+    const x = epAt((db.info && db.info.get(curId)) || {}, em);
+    if (x.openEv && x.open && x.open > pe.month) return base;
+    for (const [k, v] of Object.entries(pe)) {
+      if (!CARRY_KEYS.has(k) || v === '' || v === null || v === undefined) continue;
+      if (k === 'services') { for (const [sk, sv] of Object.entries(v || {})) if (sv && !base.services[sk]) { base.services[sk] = sv; carried.current.push('services.' + sk); } continue; }
+      if (base[k] === undefined || base[k] === '') { base[k] = v; carried.current.push(k); }
+    }
+    return base;
+  };
+  const [ev, setEv] = useState(() => draft && draft.ev ? draft.ev : withCarry(evOrig));
   // 換月份才重新載入觸發紀錄。系統每 5 分鐘、或切回這個視窗時會自動更新資料：
   // 這時如果正在填（有改過），不要把填到一半的內容洗掉
   const evKey = `${curId}|${em}`, loaded = useRef({ key: evKey, ver: evOrig ? evOrig.updatedAt : 0, dirty: !!(draft && draft.evDirty) });
@@ -3879,7 +3898,7 @@ function CaseEditor({ db, month, user, id, onClose, refresh, draft }) {
     const ver = evOrig ? evOrig.updatedAt : 0, L = loaded.current;
     if (L.key === evKey && (L.ver === ver || L.dirty)) return;
     loaded.current = { key: evKey, ver, dirty: false };
-    setEv({ ...(evOrig || {}), services: { ...((evOrig || {}).services || {}) } });
+    setEv(withCarry(evOrig));
   }, [evKey, evOrig]);
   const setEvDirty = v => { loaded.current.dirty = true; setEv(v); };
   const [busy, setBusy] = useState(false);
@@ -3906,7 +3925,11 @@ function CaseEditor({ db, month, user, id, onClose, refresh, draft }) {
   const autoTrig = useMemo(() => curId ? autoTriggers(em, db).get(curId) || '' : '', [db, em, curId]);
   const chooseTrigger = t => {
     const nt = ev.trigger === t ? '' : t;
-    setEvDirty({ ...ev, trigger: nt });
+    if (nt && isNewTrigger(normTrigger(nt)) && carried.current.length) {
+      const nv = { ...ev, services: { ...(ev.services || {}) } };
+      for (const k of carried.current) { if (k.startsWith('services.')) delete nv.services[k.slice(9)]; else delete nv[k]; }
+      carried.current = []; setEvDirty({ ...nv, trigger: nt });
+    } else setEvDirty({ ...ev, trigger: nt });
     if (nt && nt.includes('轉入')) setC({ ...c, src: '轉入' });
     else if (nt && !c.src) setC({ ...c, src: nt.includes('出備') ? '出備' : '初評' });
   };
