@@ -2910,7 +2910,8 @@ function aMonthSheet2Spec(T, R) {
 //   人數＝本月實際在案＋本月結案；觸發是「結案-」「結案400-」→ 結案；核銷選「沒吃到錢」→ 吃不到錢；
 //   有選核銷金額就照選的（1700／400／360）；沒選才看觸發（「上月新案-初評」去掉月份再分類）：初評、出備、複評、出→初、AA01（1700）；其餘→ AA02（400）
 // mkKind：核銷報表（個案統計）把選 1700 的「上月沒吃到錢」另外歸成「上月沒吃到錢」一類；圓餅圖等照舊（看上月觸發，再沒有算 AA01）
-function billKinds(month, db, S, mkKind) {
+// noGuessNew：核銷報表用。新案（含上月新案、N月新案）沒選核銷金額 → 歸「未選金額」，不依觸發推估成 1700
+function billKinds(month, db, S, mkKind, noGuessNew) {
   S = S || monthSets(month, db);
   const out = new Map(), auto = autoTriggers(month, db), evOf = new Map(), prev = shiftMonth(month, -1), prevOf = new Map();
   for (const e of db.events) if (db.cases.has(e.caseId)) { if (e.month === month) evOf.set(e.caseId, e); else if (e.month === prev) prevOf.set(e.caseId, e); }
@@ -2926,6 +2927,7 @@ function billKinds(month, db, S, mkKind) {
     else if (chosen === '1700') { const a = kindOf(t), b = prevOf.has(id) ? kindOf(normTrigger(prevOf.get(id).trigger)) : ''; k = K1700B.includes(a) ? a : K1700B.includes(b) ? b : 'AA01'; }
     else if (chosen === '400') k = 'AA02';
     else if (chosen === '360') k = 'AA02-360';
+    else if (noGuessNew && /^(\d{1,2}月|上月)?新案/.test(t)) k = '未選金額';   // 新案沒選金額：不推估
     else k = kindOf(t) || 'AA02';   // 沒選金額：照觸發
     out.set(id, k);
   }
@@ -2933,7 +2935,7 @@ function billKinds(month, db, S, mkKind) {
 }
 const K1700B = ['初評', '複評', '出備', 'AA01', '出→初'], K1700 = [...K1700B, '上月沒吃到錢'];
 function billMonth(month, db) {
-  const S = monthSets(month, db), K = billKinds(month, db, S, true), yy = +month.slice(0, 4) - 1911, m = +month.slice(5);
+  const S = monthSets(month, db), K = billKinds(month, db, S, true, true), yy = +month.slice(0, 4) - 1911, m = +month.slice(5);
   const cnt = {}, by = {}; for (const [id, k] of K) { const r = regionOf(db.cases.get(id).caseNo); cnt[k] = (cnt[k] || 0) + 1; ((by[k] = by[k] || {})[r] = (by[k][r] || 0) + 1); }
   const n = k => cnt[k] || 0, nr = (k, r) => (by[k] || {})[r] || 0;
   const n1700 = K1700.reduce((a, k) => a + n(k), 0), r1700 = r => K1700.reduce((a, k) => a + nr(k, r), 0);
@@ -2941,11 +2943,11 @@ function billMonth(month, db) {
   // 上月沒吃到錢：本月觸發選「上月沒吃到錢」（或上月新案補報）的人，看這個月歸到哪一類；
   // 另外列出上個月算「吃不到錢」、這個月還沒選補報觸發的人（提醒用）
   const mk = new Set(db.events.filter(e => e.month === month && isMakeup(e.trigger) && K.has(e.caseId)).map(e => e.caseId));
-  const mkBy = { '1700': 0, '400': 0, '360': 0, none: 0, other: 0 };
-  for (const id of mk) { const k = K.get(id); mkBy[K1700.includes(k) ? '1700' : k === 'AA02' ? '400' : k === 'AA02-360' ? '360' : k === '吃不到錢' ? 'none' : 'other']++; }
+  const mkBy = { '1700': 0, '400': 0, '360': 0, none: 0, unset: 0, other: 0 };
+  for (const id of mk) { const k = K.get(id); mkBy[K1700.includes(k) ? '1700' : k === 'AA02' ? '400' : k === 'AA02-360' ? '360' : k === '吃不到錢' ? 'none' : k === '未選金額' ? 'unset' : 'other']++; }
   let prevNone = [];
-  try { const KP = billKinds(shiftMonth(month, -1), db); prevNone = [...KP].filter(([id, k]) => k === '吃不到錢' && K.has(id) && !mk.has(id) && K.get(id) !== '結案').map(([id]) => id); } catch { }
-  return { yy, m, total: S.withClosed.length, nNew, n, nr, n1700, r1700, n400: n('AA02'), n360: n('AA02-360'), closed: n('結案'), none: n('吃不到錢'), ids: K, makeup: mk, mkBy, prevNone };
+  try { const KP = billKinds(shiftMonth(month, -1), db, undefined, false, true); prevNone = [...KP].filter(([id, k]) => k === '吃不到錢' && K.has(id) && !mk.has(id) && K.get(id) !== '結案').map(([id]) => id); } catch { }
+  return { yy, m, total: S.withClosed.length, nNew, n, nr, n1700, r1700, n400: n('AA02'), n360: n('AA02-360'), closed: n('結案'), none: n('吃不到錢'), unset: n('未選金額'), ids: K, makeup: mk, mkBy, prevNone };
 }
 const money = v => Number(v || 0).toLocaleString('en-US');
 // Word：照原檔表格，只換格子文字（字型、粗體、顏色照原本那格）
@@ -3765,7 +3767,13 @@ function SummaryView({ db, month, user, refresh }) {
   const cmNamesS = useMemo(() => { const m = new Map(); for (const c of base) { const n = cmOf(c) || '（未填）'; m.set(n, (m.get(n) || 0) + 1); } return [...m.entries()].sort((a, b) => (a[0] === '（未填）') - (b[0] === '（未填）') || b[1] - a[1]); }, [base]);
   // 核銷金額篩選（1700／400／360）：跟核銷報表同一套分類（有選金額照選的，沒選照觸發）
   const billK = useMemo(() => { try { return billKinds(month, db); } catch { return new Map(); } }, [db, month]);
-  const feeGrp = c => { const k = billK.get(c._id); return !k ? '' : K1700.includes(k) ? '1700' : k === 'AA02' ? '400' : k === 'AA02-360' ? '360' : k === '吃不到錢' ? 'none' : ''; };
+  // 篩選跟總表上顯示的金額標籤一致：有觸發但還沒選金額的（例如新案還沒選 1700）歸「未選金額」，不算進 1700
+  const feeGrp = c => {
+    const e = evOf.get(c._id);
+    if (!(e && FEE[e.fee]) && defaultFee(trigOf(c)) === 'unset') { const x = epAt(db.info.get(c._id) || {}, month); return x.close && x.close < month ? '' : 'unset'; }
+    const k = billK.get(c._id); return !k ? '' : K1700.includes(k) ? '1700' : k === 'AA02' ? '400' : k === 'AA02-360' ? '360' : k === '吃不到錢' ? 'none' : '';
+  };
+  const feeLabel = f => f === 'none' ? '沒吃到錢' : f === 'unset' ? '未選金額' : f + '元';
   // 「沒吃到錢」＝本月核銷選吃不到錢的人；觸發是結案的不算（billKinds 會先把結案歸成結案）
   const list0 = trig === '' ? base : trig === '__any' ? base.filter(c => trigOf(c)) : trig === '__none' ? base.filter(c => !trigOf(c))
     : trig === '__new' ? base.filter(isNewC) : base.filter(c => trigOf(c) === trig);
@@ -3805,11 +3813,11 @@ function SummaryView({ db, month, user, refresh }) {
       const chips = [['', '全部', base.length], ['__any', '有觸發', nAny], ['__new', '全部新案', nNewTrig], ...trigCounts.map(([t, n]) => [t, t, n]), ['__none', '無觸發', base.length - nAny]];
       const cur = chips.find(([k]) => k === trig) || chips[0];
       // 手機：平常只顯示一顆「觸發篩選」按鈕，點了才展開全部觸發
-      return html`<button class=${'btn light mobonly trigtoggle' + (trig || feeF || markF ? ' on' : '')} onClick=${() => setTrigOpen(!trigOpen)}>觸發篩選：${cur[1]}（${cur[2]}）${feeF ? `・${feeF === 'none' ? '沒吃到錢' : feeF + '元'}` : ''}${markF === 'on' ? '・待更新' : markF === 'off' ? '・已取消標記' : markF ? `・待更新(${markF})` : ''}${trigOpen ? ' ▴' : ' ▾'}</button>
+      return html`<button class=${'btn light mobonly trigtoggle' + (trig || feeF || markF ? ' on' : '')} onClick=${() => setTrigOpen(!trigOpen)}>觸發篩選：${cur[1]}（${cur[2]}）${feeF ? `・${feeLabel(feeF)}` : ''}${markF === 'on' ? '・待更新' : markF === 'off' ? '・已取消標記' : markF ? `・待更新(${markF})` : ''}${trigOpen ? ' ▴' : ' ▾'}</button>
       <div class=${'trigbar trigchips' + (trigOpen ? ' open' : '')}><span class="sub">${rocMonth(month)}觸發：</span>
       ${chips.map(([k, label, n]) =>
         html`<button class=${trig === k ? 'on' : ''} onClick=${() => { const nk = trig === k && k !== '' ? '' : k; setTrig(nk); if (k === '') setFeeF(''); setTrigOpen(false); }}>${label}<b>${n}</b></button>`)}
-      <span class="feegrp"><span class="feesep sub">核銷金額：</span>${['1700', '400', '360', 'none'].map(f => html`<button class=${'fee' + (feeF === f ? ' on' : '')} onClick=${() => { setFeeF(feeF === f ? '' : f); setTrigOpen(false); }}>${f === 'none' ? '沒吃到錢' : f + '元'}<b>${list0.filter(c => feeGrp(c) === f).length}</b></button>`)}</span>
+      <span class="feegrp"><span class="feesep sub">核銷金額：</span>${['1700', '400', '360', 'none', 'unset'].map(f => html`<button class=${'fee' + (feeF === f ? ' on' : '')} onClick=${() => { setFeeF(feeF === f ? '' : f); setTrigOpen(false); }}>${feeLabel(f)}<b>${list0.filter(c => feeGrp(c) === f).length}</b></button>`)}</span>
       <span class="feegrp"><span class="feesep sub">標記：</span><button class=${'mk' + (markF === 'on' ? ' on' : '')} onClick=${() => { setMarkF(markF === 'on' ? '' : 'on'); setTrigOpen(false); }}>待更新<b>${base.filter(marked).length}</b></button>
         ${MARK_KINDS.map(([k, col]) => { const n = base.filter(c => marked(c) && markKindOf(trigOf(c)) === k).length; return n ? html`<button class=${'mk mkk' + (markF === k ? ' on' : '')} style=${'--mk:' + col} onClick=${() => { setMarkF(markF === k ? '' : k); setTrigOpen(false); }}><i></i>${k}<b>${n}</b></button>` : ''; })}
         ${base.some(c => missOf.has(c._id) && offIds[c._id]) && html`<button class=${'mk' + (markF === 'off' ? ' on' : '')} onClick=${() => { setMarkF(markF === 'off' ? '' : 'off'); setTrigOpen(false); }}>已取消標記<b>${base.filter(c => missOf.has(c._id) && offIds[c._id]).length}</b></button>`}</span></div>`; })()}
@@ -5856,10 +5864,11 @@ function BillView({ month, db, kind }) {
         <div>(初評：${B.n('初評')}人　(出→初：${B.n('出→初')}人　(出備：${B.n('出備')}人　(複評：${B.n('複評')}人　(AA01：${B.n('AA01')}人　(上月沒吃到錢：${B.n('上月沒吃到錢')}人</div>
         <div style="color:#c0392b;margin-top:6px">AA02電訪(400元)：${B.n400}位</div>${B.n360 ? html`<div>(AA02-360元：${B.n360}人</div>` : ''}
         <div style="margin-top:6px">(結案：${B.closed}人　(吃不到錢：${B.none}人</div>
+        ${B.unset > 0 && html`<div style="margin-top:6px;color:var(--org);font-weight:700">新案還沒選核銷金額：${B.unset}人（沒有算進上面任何一類，請到總表按「未選金額」篩選後補選）</div>`}
         <div style="margin-top:6px;color:#8a5a00">上月沒吃到錢（本月補報）：${B.makeup.size}人</div>
-        ${B.makeup.size > 0 && html`<div>(補 1700：${B.mkBy['1700']}人　(補 400：${B.mkBy['400']}人${B.mkBy['360'] ? `　(補 360：${B.mkBy['360']}人` : ''}　(還是沒吃到：${B.mkBy.none}人${B.mkBy.other ? `　(結案：${B.mkBy.other}人` : ''}</div>`}
+        ${B.makeup.size > 0 && html`<div>(補 1700：${B.mkBy['1700']}人　(補 400：${B.mkBy['400']}人${B.mkBy['360'] ? `　(補 360：${B.mkBy['360']}人` : ''}　(還是沒吃到：${B.mkBy.none}人${B.mkBy.unset ? `　(未選金額：${B.mkBy.unset}人` : ''}${B.mkBy.other ? `　(結案：${B.mkBy.other}人` : ''}</div>`}
         ${B.prevNone.length > 0 && html`<div class="sub">上個月吃不到錢、這個月還沒選「上月沒吃到錢」觸發：${B.prevNone.length}人（名單點下面「上月沒吃到錢(全部)」）</div>`}
-        <div class="sub" style="margin-top:6px">每個人只算一類：${B.n1700}＋${B.n400}${B.n360 ? `＋${B.n360}` : ''}＋${B.closed}＋${B.none}＝${B.n1700 + B.n400 + B.n360 + B.closed + B.none} 人（派案人數 ${B.total} 人）。分類跟「4.月份圓餅圖」一樣：看本月觸發與核銷金額。</div></div></div>
+        <div class="sub" style="margin-top:6px">每個人只算一類：${B.n1700}＋${B.n400}${B.n360 ? `＋${B.n360}` : ''}＋${B.closed}＋${B.none}${B.unset ? `＋未選金額 ${B.unset}` : ''}＝${B.n1700 + B.n400 + B.n360 + B.closed + B.none + B.unset} 人（派案人數 ${B.total} 人）。看本月觸發與核銷金額；新案沒選金額不推估，另列「未選金額」。</div></div></div>
       <${BillList} month=${month} db=${db} B=${B} />`;
   }
   const RGS = ['四湖', '台西', '麥寮', '東勢'], a1 = B.n1700 * 1700, a4 = B.n400 * 400, a3 = B.n360 * 360;
