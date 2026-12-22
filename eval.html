@@ -3795,7 +3795,8 @@ function SummaryView({ db, month, user, refresh }) {
       <span class="ampm" style="margin-right:4px">
         <button class=${view === 'list' ? 'on' : ''} onClick=${() => setView('list')}>總表 ${base.length}</button>
         <button class=${view === 'closed' ? 'on' : ''} onClick=${() => setView('closed')}>結案表 ${nClosed}</button>
-        <button class=${view === 'bfirst' ? 'on' : ''} onClick=${() => setView('bfirst')} title="該追蹤 B單位第一次服務、但日期還沒填的個案">待填B單位 ${pendB.length}</button></span>
+        <button class=${view === 'bfirst' ? 'on' : ''} onClick=${() => setView('bfirst')} title="該追蹤 B單位第一次服務、但日期還沒填的個案">待填B單位 ${pendB.length}</button>
+        <button class=${view === 'units' ? 'on' : ''} onClick=${() => setView('units')} title="依各項服務的提供單位篩選本月總表個案">服務單位</button></span>
       <span class="grow"></span>
       ${view === 'list' && html`<span class="sub cnt">共 ${list.length} 案，本月新案 ${nNew}</span>`}
       ${view === 'list' && html`<button class="btn light" onClick=${() => exportSummary(db, month, true)} title="和原本 Excel 總表一樣的欄位，一個月一張工作表">匯出${+month.slice(0, 4) - 1911}年總表</button>
@@ -3807,6 +3808,7 @@ function SummaryView({ db, month, user, refresh }) {
       <select class="inp" value=${cmF} onChange=${e => setCmF(e.target.value)} title="依負責個管篩選">${[['', `個管：全部（${base.length}）`], ...cmNamesS.map(([n, k]) => [n, `${n}（${k}）`])].map(([v, l]) => html`<option value=${v}>${l}</option>`)}</select>
       ${q && html`<button class="btn sm gray" onClick=${() => setQ('')}>清除</button>`}</div>`}
     ${view === 'bfirst' ? html`<${BFirstPendingView} db=${db} month=${month} list=${pendB} evOf=${evOf} openCase=${id => openEdit({ id })} />`
+    : view === 'units' ? html`<${UnitFilterView} db=${db} month=${month} list=${base} evOf=${evOf} trigOf=${trigOf} openCase=${id => openEdit({ id })} />`
     : view === 'closed' ? html`<${ClosedView} db=${db} month=${month} user=${user} refresh=${refresh} openCase=${id => openEdit({ id })} />`
     : html`
     ${db.cases.size > 0 && (() => {
@@ -4159,6 +4161,46 @@ function BFirstPendingView({ db, month, list, evOf, openCase }) {
         return html`<tr class="click" onClick=${() => openCase(c._id)}><td>${c.caseNo}</td><td><b>${c.name}</b></td><td class=${cmOf(c) ? '' : 'sub'}>${cmOf(c) || '未填'}</td><td>${rocMonth(x.open)}</td>
           <td class="wrapcell" style="min-width:180px;max-width:280px">${String(e.codes || latestCodes(db, c, month) || '').split(/[,，、]\s*/).filter(Boolean).join('、')}</td><td class="wrapcell" style="min-width:90px;max-width:160px">${(c.services || {}).home || ''}</td><td style="white-space:nowrap">${roc(rb)}</td>
           <td class=${d !== null && d > 6 ? 'flag' : ''} style="white-space:nowrap">${d === null ? '' : d + ' 天'}</td><td class="sub" style="white-space:nowrap">${v ? (parseDate(v) ? roc(v) : v) : ''}</td></tr>`; })}</tbody></table></div>`}
+  </div>`;
+}
+// 服務單位：本月總表每項服務（居家、交通、日照…）是哪個單位，點服務、點單位就列出那些個案
+function UnitFilterView({ db, month, list, evOf, trigOf, openCase }) {
+  const short = (raw, k) => unitShort(db.resolveUnit(raw, k), k, db.units);
+  const rows = useMemo(() => list.map(c => ({ c, u: caseUnits(evOf.get(c._id), c, short) })), [list, db, month]);
+  const catN = CATS.map(cat => [cat, rows.filter(r => r.u[cat.key]).length]).filter(([, n]) => n > 0);
+  const [cat, setCat] = useState('home'), [unit, setUnit] = useState(''), [cm, setCm] = useState(''), [q, setQ] = useState('');
+  const ck = catN.some(([x]) => x.key === cat) ? cat : (catN[0] ? catN[0][0].key : '');
+  const C = CAT[ck] || { label: '', col: '' };
+  const inCat = rows.filter(r => r.u[ck]);
+  const units = [...inCat.reduce((m, r) => m.set(r.u[ck], (m.get(r.u[ck]) || 0) + 1), new Map())]
+    .sort((a, b) => (a[0] === '（未填單位）') - (b[0] === '（未填單位）') || b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hant'));
+  const un = units.some(([n]) => n === unit) ? unit : '';
+  const byUnit = un ? inCat.filter(r => r.u[ck] === un) : inCat;
+  const cms = [...byUnit.reduce((m, r) => { const k = cmOf(r.c) || '（未填）'; return m.set(k, (m.get(k) || 0) + 1); }, new Map())].sort((a, b) => b[1] - a[1]);
+  const cmSel = cms.some(([n]) => n === cm) ? cm : '';
+  const qq = q.trim();
+  const shown = byUnit.filter(r => (!cmSel || (cmOf(r.c) || '（未填）') === cmSel) && (!qq || [r.c.name, r.c.caseNo, r.c.idNo].some(v => String(v || '').includes(qq))))
+    .sort((a, b) => String(a.c.caseNo).localeCompare(String(b.c.caseNo), 'zh-Hant', { numeric: true }));
+  const others = r => CATS.filter(x => x.key !== ck && r.u[x.key]).map(x => `${x.label}：${r.u[x.key]}`).join('、');
+  const exportX = () => {
+    const aoa = [['編號', '姓名', '區域', '個管', `${rocMonth(month)}觸發`, `${C.label}單位`, '其他服務']];
+    for (const r of shown) aoa.push([r.c.caseNo, r.c.name, regionOf(r.c.caseNo), cmOf(r.c), trigOf(r.c) || '', r.u[ck], others(r)]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheetFromAoa(aoa, [10, 8, 6, 8, 18, 18, 50]), (C.label + (un ? '-' + un : '')).replace(/[\\\/?*\[\]:]/g, '').slice(0, 31) || '服務單位');
+    XLSX.writeFile(wb, `${rocMonth(month)}${C.label}服務單位${un ? '-' + un.replace(/[\\\/?*\[\]:]/g, '') : ''}.xlsx`);
+  };
+  return html`<div class="card">
+    <h3 style="margin-top:0">${rocMonth(month)}服務單位 <span class="tag t-close">${C.label} ${inCat.length} 人</span></h3>
+    <div class="sub" style="margin-bottom:8px">本月總表上的個案，依各項服務的提供單位分類（跟總表、服務單位統計用同一套單位名稱）。先點服務，再點單位就會列出那些個案；點名字打開個案資料。</div>
+    <div class="trigbar" style="margin-bottom:6px"><span class="sub">服務：</span>${catN.map(([x, n]) => html`<button class=${ck === x.key ? 'on' : ''} onClick=${() => { setCat(x.key); setUnit(''); setCm(''); }}>${x.label}<b>${n}</b></button>`)}</div>
+    <div class="trigbar" style="margin-bottom:6px"><span class="sub">單位：</span>${[['', '全部', inCat.length], ...units.map(([n, k]) => [n, n, k])].map(([k, l, n]) => html`<button class=${un === k ? 'on' : ''} onClick=${() => { setUnit(un === k ? '' : k); setCm(''); }}>${l}<b>${n}</b></button>`)}</div>
+    ${cms.length > 1 && html`<div class="trigbar" style="margin-bottom:6px"><span class="sub">個管：</span>${[['', '全部', byUnit.length], ...cms.map(([n, k]) => [n, n, k])].map(([k, l, n]) => html`<button class=${cmSel === k ? 'on' : ''} onClick=${() => setCm(cmSel === k ? '' : k)}>${l}<b>${n}</b></button>`)}</div>`}
+    <div class="sbar" style="margin:6px 0 8px"><input class="inp" type="search" placeholder="搜尋姓名、身分證、編號" value=${q} onInput=${e => setQ(e.target.value)} />
+      <span class="grow"></span><span class="sub">共 ${shown.length} 人</span>${shown.length > 0 && html`<button class="btn light" onClick=${exportX}>匯出 Excel</button>`}</div>
+    ${!catN.length ? html`<div class="sub">本月總表還沒有服務單位資料。</div>` : !shown.length ? html`<div class="sub">沒有符合的個案。</div>` : html`<div class="tw"><table class="grid"><thead><tr><th>編號</th><th>姓名</th><th>區域</th><th>個管</th><th>${rocMonth(month)}觸發</th><th>${C.label}單位</th><th>其他服務</th></tr></thead>
+      <tbody>${shown.map(r => html`<tr class="click" onClick=${() => openCase(r.c._id)}><td>${r.c.caseNo}</td><td><b>${r.c.name}</b></td><td>${regionOf(r.c.caseNo)}</td>
+        <td class=${cmOf(r.c) ? '' : 'sub'}>${cmOf(r.c) || '未填'}</td><td>${trigOf(r.c) || ''}</td>
+        <td class=${r.u[ck] === '（未填單位）' ? 'flag' : ''} style="white-space:nowrap"><b>${r.u[ck]}</b></td><td class="wrapcell sub" style="min-width:200px;max-width:420px">${others(r)}</td></tr>`)}</tbody></table></div>`}
   </div>`;
 }
 function ClosedView({ db, user, refresh, openCase, month }) {
