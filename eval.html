@@ -425,7 +425,7 @@ textarea.inp.codes{width:100%;resize:vertical;field-sizing:content;min-height:38
 .dn-leg div{cursor:default;border-radius:8px;padding:2px 6px;transition:background .15s}.dn-leg div.on{background:#eef7f3}
 @media (prefers-reduced-motion:reduce){.tchart .tb,.dn-s{transition:none}.tch-halo{animation:none}}
 .exwrap{position:relative;display:inline-block}.exwrap.open{z-index:60}td:has(.exwrap.open),tr:has(.exwrap.open){position:relative;z-index:60}
-.dayc{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.daybtn{border:1px solid transparent;background:none;font:inherit;color:inherit;border-radius:8px;padding:2px 6px;cursor:pointer;min-width:34px}.daybtn i{font-style:normal;font-size:11px;opacity:.45;margin-left:4px}.daybtn:hover,.daybtn:focus-visible{border-color:var(--line,#eadfcf);background:#fff}.daybtn:hover i{opacity:1}
+.dayc{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.daybtn{border:1px solid transparent;background:none;font:inherit;color:inherit;border-radius:8px;padding:2px 6px;cursor:pointer;min-width:34px}.daybtn:hover,.daybtn:focus-visible{border-color:var(--line,#eadfcf);background:#fff}
 .dayre{border:1px solid var(--line,#eadfcf);background:#fff;color:var(--sub);border-radius:999px;width:22px;height:22px;line-height:18px;padding:0;cursor:pointer;font-size:13px}.grid td .inp.dayin,.rc-f .vl .inp.dayin{width:64px!important;text-align:center}
 .exbtn{border:1px solid var(--line,#eadfcf);background:#fff;color:#b4443c;border-radius:999px;width:24px;height:24px;line-height:20px;padding:0;cursor:pointer;font-size:12px}.exbtn:hover{background:#b4443c;color:#fff;border-color:#b4443c}
 .exmenu{position:absolute;right:0;top:28px;z-index:20;background:#fff;border:1px solid var(--line,#eadfcf);border-radius:12px;box-shadow:0 8px 20px rgba(0,0,0,.14);padding:8px;display:flex;flex-direction:column;gap:4px;min-width:150px;text-align:left}
@@ -3569,7 +3569,7 @@ function DayCell({ value, auto, manual, onSave }) {
   if (txt !== null) return html`<input class="inp dayin" inputmode="numeric" value=${txt} placeholder="自動" title="Enter 儲存、Esc 取消、清空＝自動計算"
     ref=${el => { if (el && !el.dataset.f) { el.dataset.f = '1'; el.focus(); el.select(); } }} onClick=${stop} onInput=${e => setTxt(e.target.value)} onBlur=${() => finish(true)}
     onKeyDown=${e => { if (e.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.stopPropagation(); finish(false); } }} />`;
-  return html`<span class="dayc"><button class="daybtn" title=${(manual ? `手動調整；自動計算：${autoTxt}` : `自動計算：${autoTxt}`) + '。點一下可以修改'} onClick=${start}>${value === null || value === undefined ? '—' : value}<i>✎</i></button>${manual ? html`<span class="tag t-org" title=${`自動計算：${autoTxt}`}>手動</span><button class="dayre" title=${`恢復自動計算（${autoTxt}）`} onClick=${e => { e.stopPropagation(); onSave(''); }}>↺</button>` : ''}</span>`;
+  return html`<span class="dayc"><button class="daybtn" title=${(manual ? `手動調整；自動計算：${autoTxt}` : `自動計算：${autoTxt}`) + '。點一下可以修改'} onClick=${start}>${value === null || value === undefined ? '—' : value}</button>${manual ? html`<span class="tag t-org" title=${`自動計算：${autoTxt}`}>手動</span><button class="dayre" title=${`恢復自動計算（${autoTxt}）`} onClick=${e => { e.stopPropagation(); onSave(''); }}>↺</button>` : ''}</span>`;
 }
 function ConfirmBtn({ label, onYes, cls }) {
   const [arm, setArm] = useState(false);
