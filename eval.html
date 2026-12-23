@@ -425,6 +425,8 @@ textarea.inp.codes{width:100%;resize:vertical;field-sizing:content;min-height:38
 .dn-leg div{cursor:default;border-radius:8px;padding:2px 6px;transition:background .15s}.dn-leg div.on{background:#eef7f3}
 @media (prefers-reduced-motion:reduce){.tchart .tb,.dn-s{transition:none}.tch-halo{animation:none}}
 .exwrap{position:relative;display:inline-block}.exwrap.open{z-index:60}td:has(.exwrap.open),tr:has(.exwrap.open){position:relative;z-index:60}
+.dayc{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.daybtn{border:1px solid transparent;background:none;font:inherit;color:inherit;border-radius:8px;padding:2px 6px;cursor:pointer;min-width:34px}.daybtn i{font-style:normal;font-size:11px;opacity:.45;margin-left:4px}.daybtn:hover,.daybtn:focus-visible{border-color:var(--line,#eadfcf);background:#fff}.daybtn:hover i{opacity:1}
+.dayre{border:1px solid var(--line,#eadfcf);background:#fff;color:var(--sub);border-radius:999px;width:22px;height:22px;line-height:18px;padding:0;cursor:pointer;font-size:13px}.grid td .inp.dayin,.rc-f .vl .inp.dayin{width:64px!important;text-align:center}
 .exbtn{border:1px solid var(--line,#eadfcf);background:#fff;color:#b4443c;border-radius:999px;width:24px;height:24px;line-height:20px;padding:0;cursor:pointer;font-size:12px}.exbtn:hover{background:#b4443c;color:#fff;border-color:#b4443c}
 .exmenu{position:absolute;right:0;top:28px;z-index:20;background:#fff;border:1px solid var(--line,#eadfcf);border-radius:12px;box-shadow:0 8px 20px rgba(0,0,0,.14);padding:8px;display:flex;flex-direction:column;gap:4px;min-width:150px;text-align:left}
 .exmenu button{border:0;background:#faf7f1;border-radius:8px;padding:6px 10px;cursor:pointer;text-align:left;font-size:13px}.exmenu button:hover{background:#f3e3df}
@@ -840,16 +842,16 @@ const REPORTS = {
       { h: '送審至照專簽審(日曆天)', mk: 'dispatch.sa', num: 1, v: r => r.k.sa, hint: '僅供檢查，不列入完成率',
         bad: r => r.k.sa > 3 ? '逾3天' : r.k.sa < 0 ? '日期順序錯誤' : '' },
       { h: '照會B單位日期', date: 1, noB: 1, v: r => r.e.referB },
-      { h: '訪案及計畫擬定3天內完成率', mk: 'dispatch.plan', num: 1, v: r => r.k.plan, hint: '督導審核→照專簽審；出備：訪視→簽審',
-        bad: r => r.k.plan > 3 ? '逾3天' : r.k.plan !== null && r.k.plan < 1 ? '日期順序錯誤' : '',
-        warn: r => r.k.plan !== null && !isDc(r) && r.k.planMode === 'noon' && (!r.e.supervisorTime || !r.e.approveTime) ? '未選上/下午' : '' },
+      { h: '訪案及計畫擬定3天內完成率', mk: 'dispatch.plan', num: 1, adj: 'planDays', kk: 'plan', v: r => r.k.plan, hint: '督導審核→照專簽審；出備：訪視→簽審',
+        bad: r => r.k.plan > 3 ? '逾3天' : r.k.plan !== null && r.k.plan < 1 && !r.k.man.plan ? '日期順序錯誤' : '',
+        warn: r => r.k.plan !== null && !r.k.man.plan && !isDc(r) && r.k.planMode === 'noon' && (!r.e.supervisorTime || !r.e.approveTime) ? '未選上/下午' : '' },
       // 文字欄（自由填寫）；月報表的逾期原因分類由 pickReason 依開頭數字或關鍵字歸類，對不上算「7.其他」
       { h: '逾3天未完成計畫擬定原因', edit: 'planLate', need: r => r.k.plan > 3 },
-      { h: '個管照會B單位(工作天)', mk: 'dispatch.toB', num: 1, noB: 1, v: r => r.k.toB, bad: r => r.k.toB > 3 ? '逾3天' : r.k.toB < 0 ? '日期順序錯誤' : '' },
+      { h: '個管照會B單位(工作天)', mk: 'dispatch.toB', num: 1, noB: 1, adj: 'toBDays', kk: 'toB', v: r => r.k.toB, bad: r => r.k.toB > 3 ? '逾3天' : r.k.toB < 0 ? '日期順序錯誤' : '' },
       { h: '逾3天未完成照會B單位原因', noB: 2, edit: 'referBLate', opts: OPTS.referBLate, need: r => r.k.toB > 3 },
       { h: '派案B單位機制', edit: 'dispatchMech', opts: OPTS.dispatchMech, fallback: r => r.noB === '僅輔具' ? '3.唯一提供單位' : mechToOpt(bMechOf(r.c)), hint: '沒填時帶入個案服務單位的指定／輪派；僅輔具帶入「3.唯一提供單位」' },
       { h: 'B單位第一次提供服務日期', noB: 1, bf: 1, edit: 'bFirst', type: 'date', allowText: 1, fallback: r => r.bFirstAuto, hint: '沒填時帶入總表的「B單位第一次提供服務日期（居服進場）」；還沒服務可以直接打「尚未提供服務」，匯出時寫在這一格' },
-      { h: '服務連結時效(工作天)', mk: 'dispatch.link', num: 1, noB: 1, bf: 1, v: r => r.k.link, hint: '照會B單位→B單位首次服務，已扣掉前 3 天緩衝期', bad: r => r.k.link > 3 ? '逾期（超過3+3天）' : r.k.link < 0 ? '日期順序錯誤' : '' },
+      { h: '服務連結時效(工作天)', mk: 'dispatch.link', num: 1, noB: 1, bf: 1, adj: 'linkDays', kk: 'link', v: r => r.k.link, hint: '照會B單位→B單位首次服務，已扣掉前 3 天緩衝期', bad: r => r.k.link > 3 ? '逾期（超過3+3天）' : r.k.link < 0 ? '日期順序錯誤' : '' },
       { h: 'B單位逾3+3天未提供服務原因', noB: 2, edit: 'bLate', opts: OPTS.bLate, need: r => r.k.link > 3 },
       { h: '服務逾期追蹤日期', noB: 2, edit: 'followDate', type: 'date', need: r => r.k.link > 3 },
       { h: '服務逾期追蹤結果', noB: 2, edit: 'followResult', need: r => r.k.link > 3 },
@@ -975,6 +977,8 @@ function noBText(e, c, month, db) {
   if (codes.some(x => /^OT/.test(x))) ks.push('營養餐飲');
   return ks.length ? '僅' + ks.join('、') : '無B碼';
 }
+// 手動填的天數：0～999 的整數；空白或不是數字回傳 null（＝用自動計算）
+const parseDays = v => { const s = String(v ?? '').trim().replace(/[０-９]/g, d => String.fromCharCode(d.charCodeAt(0) - 65248)).replace(/天$/, ''); return /^\d{1,3}$/.test(s) ? +s : null; };
 function buildReport(key, month, db) {
   const R = REPORTS[key];
   const evs0 = db.events.filter(e => e.month === month && R.filter(e) && db.cases.has(e.caseId));
@@ -1008,6 +1012,14 @@ function buildReport(key, month, db) {
     r.noBF = R.bTrack && !r.noB && !r.e.bFirst ? noBFirstText(e, c, month, db) : '';
     if (r.noB) { r.k.toB = null; r.k.link = null; }
     if (r.noBF) r.k.link = null;
+    // 時效天數可以手動調整（欄位設定 adj＝存放的欄位、kk＝天數名稱）：有填就用手動的，清空就恢復自動計算。
+    // 改在這裡，統計、逾期判斷、月報、儀表板、匯出 Excel 就都用同一個數字
+    r.k.auto = {}; r.k.man = {};
+    for (const col of R.cols) if (col.adj && !skipB(col, r)) {
+      r.k.auto[col.kk] = r.k[col.kk];
+      const m = parseDays(r.e[col.adj]);
+      if (m !== null) { r.k[col.kk] = m; r.k.man[col.kk] = true; }
+    }
     return r;
   });
   return { R, rows, excluded, summary: R.summary(rows, k => unitOf(calcMode(db, k))) };
@@ -3539,6 +3551,26 @@ function TextCell({ value, onChange, opts, width }) {
     ref=${ta} onInput=${e => { dirty.current = true; setTxt(e.target.value); grow(e.target); }}
     onBlur=${e => { if (!dirty.current) return; dirty.current = false; const v = e.target.value; if ((v || '') !== (value || '')) onChange(v); }} onKeyDown=${e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.target.blur(); } }} />`;
 }
+// 時效天數：平常顯示自動計算的天數，點一下可以改成手動的；清空或按 ↺ 恢復自動計算
+function DayCell({ value, auto, manual, onSave }) {
+  const [txt, setTxt] = useState(null), done = useRef(false);
+  const stop = e => e.stopPropagation(), autoTxt = auto === null || auto === undefined ? '日期沒填齊，算不出來' : `${auto} 天`;
+  const start = e => { e.stopPropagation(); done.current = false; setTxt(value === null || value === undefined ? '' : String(value)); };
+  const finish = ok => {
+    if (done.current) return; done.current = true;
+    const t = String(txt ?? '').trim(); setTxt(null);
+    if (!ok) return;
+    if (!t) { if (manual) onSave(''); return; }
+    const n = parseDays(t);
+    if (n === null) return toast('天數請填 0～999 的整數；要恢復自動計算就清空', true);
+    if (n === value) return;
+    onSave(n === auto ? '' : String(n));   // 改回跟自動一樣＝恢復自動
+  };
+  if (txt !== null) return html`<input class="inp dayin" inputmode="numeric" value=${txt} placeholder="自動" title="Enter 儲存、Esc 取消、清空＝自動計算"
+    ref=${el => { if (el && !el.dataset.f) { el.dataset.f = '1'; el.focus(); el.select(); } }} onClick=${stop} onInput=${e => setTxt(e.target.value)} onBlur=${() => finish(true)}
+    onKeyDown=${e => { if (e.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.stopPropagation(); finish(false); } }} />`;
+  return html`<span class="dayc"><button class="daybtn" title=${(manual ? `手動調整；自動計算：${autoTxt}` : `自動計算：${autoTxt}`) + '。點一下可以修改'} onClick=${start}>${value === null || value === undefined ? '—' : value}<i>✎</i></button>${manual ? html`<span class="tag t-org" title=${`自動計算：${autoTxt}`}>手動</span><button class="dayre" title=${`恢復自動計算（${autoTxt}）`} onClick=${e => { e.stopPropagation(); onSave(''); }}>↺</button>` : ''}</span>`;
+}
 function ConfirmBtn({ label, onYes, cls }) {
   const [arm, setArm] = useState(false);
   useEffect(() => { if (arm) { const t = setTimeout(() => setArm(false), 4000); return () => clearTimeout(t); } }, [arm]);
@@ -4449,7 +4481,7 @@ function EvalReport({ db, month, user, refresh, rkey: key, picker }) {
       : col.opts === AMPM ? html`<${AmPm} value=${r.e[ekey(col, r)]} onChange=${v => save(r, ekey(col, r), v)} />`
       : html`<${TextCell} value=${editVal(col, r)} opts=${col.opts} width=${col.width} onChange=${v => save(r, ekey(col, r), v)} />${col.fallback && !col.noTag ? html`<span class="tag t-close" style=${'margin-left:4px' + (!r.e[ekey(col, r)] && col.fallback(r) ? '' : ';visibility:hidden')} title="從個案資料帶入">帶入</span>` : ''}`;
     const msg = col.bad ? col.bad(r) : '', warn = !msg && col.warn ? col.warn(r) : '';
-    return html`${cellText(col, r)}${msg && !col.num ? html` <span class="tag t-warn">${msg}</span>` : ''}${warn ? html` <span class="tag t-org">${warn}</span>` : ''}`;
+    return html`${col.adj ? html`<${DayCell} value=${r.k[col.kk]} auto=${r.k.auto[col.kk]} manual=${!!r.k.man[col.kk]} onSave=${v => save(r, col.adj, v)} />` : cellText(col, r)}${msg && !col.num ? html` <span class="tag t-warn">${msg}</span>` : ''}${warn ? html` <span class="tag t-org">${warn}</span>` : ''}`;
   };
   const cell = (col, r) => {
     { const sk = !r.noB && r.noBF && col.bf === 1 && col.edit ? null : skipB(col, r); if (sk) return html`<td class="sub" title=${r.noB ? '沒有 BA（不含沐浴車）／BB 碼，不追蹤 B 單位' : '居家只有陪同外出／就醫（BA13、BA14），不追蹤第一次提供服務'}>${sk[1] === 1 ? sk[0] : ''}</td>`; }
@@ -4518,7 +4550,7 @@ function EvalReport({ db, month, user, refresh, rkey: key, picker }) {
         return html`<div key=${r.caseId} class=${'rcard' + (isOpen ? ' open' : '') + (st.some(x => x[1] === 't-warn') ? ' warn' : '')}>
           <div class="rc-h" onClick=${() => setOpen(isOpen ? null : r.caseId)}><span class="no">${r.i}</span><b>${r.c.name}</b><span class="sub">CMS ${cellText(colBy('CMS'), r)}</span><span class="grow"></span><span class="ar">${isOpen ? '▴' : '▾'}</span></div>
           <div class="rc-m" style=${`grid-template-columns:repeat(${Math.max(1, CARD_COLS.length)},1fr)`} onClick=${() => setOpen(isOpen ? null : r.caseId)}>${CARD_COLS.map(h => { const c = colBy(h), v = c.v ? c.v(r) : editVal(c, r), msg = c.bad ? c.bad(r) : '', nb = skipB(c, r);
-            return html`<div class=${'met' + (msg ? ' bad' : '') + (nb ? ' na' : '')}><span>${h.replace(/\((工作天|日曆天)\)/, '').replace('3天內完成率', '').replace('個管', '').replace('平均天數', '')}</span><b>${nb ? nb[0] : v === null || v === undefined || v === '' ? '—' : v}${nb || v === null || v === undefined || v === '' ? '' : html`<small>天</small>`}</b></div>`; })}</div>
+            return html`<div class=${'met' + (msg ? ' bad' : '') + (nb ? ' na' : '')}><span>${h.replace(/\((工作天|日曆天)\)/, '').replace('3天內完成率', '').replace('個管', '').replace('平均天數', '')}</span><b>${nb ? nb[0] : v === null || v === undefined || v === '' ? '—' : v}${nb || v === null || v === undefined || v === '' ? '' : html`<small>天${c.adj && r.k.man[c.kk] ? '・手動' : ''}</small>`}</b></div>`; })}</div>
           <div class="rc-s">${st.length ? st.map(([t, cls]) => html`<span class=${'tag ' + cls}>${t}</span>`) : html`<span class="tag t-new">準時</span>`}</div>
           ${isOpen && html`<div class="rc-d">${detailGroups.map(([g, cols]) => html`<div class="rc-g"><div class="dsh">${g}</div>${cols.map(c => html`<div class="rc-f" key=${r.caseId + c.h}><span class="lb">${colHead(c)}</span><span class="vl">${cellInner(c, r)}</span></div>`)}</div>`)}
             <button class="btn light" style="width:100%;margin-top:8px" onClick=${() => setEdit(r.caseId)}>打開個案資料</button>${exKey && html`<div style="margin-top:8px">${exBtn(r)} <span class="sub">不列入統計</span></div>`}</div>`}</div>`; })}</div>`
@@ -4539,7 +4571,7 @@ function EvalReport({ db, month, user, refresh, rkey: key, picker }) {
     ${exKey && (rep0.excluded || []).length > 0 && html`<div class="card exlist"><b>已排除，不列入統計（${rep0.excluded.length} 案）</b>
       <div class="tw"><table class="grid"><thead><tr><th>個案編號</th><th>姓名</th><th>原因</th><th></th></tr></thead><tbody>${rep0.excluded.map(x => html`<tr><td>${x.c.caseNo}</td><td><a class="namelink" onClick=${() => setEdit(x.caseId)}>${x.c.name}</a></td><td><span class="tag t-close">${x.reason}</span></td><td><button class="btn light sm" onClick=${async () => { await saveEx(x.caseId, ''); toast(`已恢復 ${x.c.name}`); }}>恢復</button></td></tr>`)}</tbody></table></div></div>`}
     ${edit && html`<${CaseEditor} key=${'rpt' + edit} db=${db} month=${month} user=${user} id=${edit} onClose=${() => setEdit(null)} refresh=${refresh} />`}
-    <div class="sub" style="margin-top:8px">紅色＝逾期或日期有問題（滑鼠移上去看說明）；橘色＝逾期但還沒填原因。工作天已排除週末、國定假日與颱風假（在「設定」維護）；「工作天（當日算第1天）」連起始那天也算進去，例如 11/4 簽審、11/6 進場＝3 天。計畫擬定以上午／下午分界（中午 12 點）：督導審核當段算第 1 天，下午就跳到下一個工作天；沒選時當作上午。</div>`}
+    <div class="sub" style="margin-top:8px">${key === 'dispatch' ? '計畫擬定、照會B單位、服務連結的天數會自動計算，也可以點數字直接改（會標「手動」，統計和匯出都用改過的數字）；清空或按 ↺ 就恢復自動計算。服務連結請填扣掉前 3 天緩衝期之後的天數。' : ''}紅色＝逾期或日期有問題（滑鼠移上去看說明）；橘色＝逾期但還沒填原因。工作天已排除週末、國定假日與颱風假（在「設定」維護）；「工作天（當日算第1天）」連起始那天也算進去，例如 11/4 簽審、11/6 進場＝3 天。計畫擬定以上午／下午分界（中午 12 點）：督導審核當段算第 1 天，下午就跳到下一個工作天；沒選時當作上午。</div>`}
   </div>`;
 }
 
