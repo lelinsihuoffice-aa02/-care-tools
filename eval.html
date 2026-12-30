@@ -2100,6 +2100,13 @@ const HOLIDAYS_2026 = [
   ['2026-06-19', '端午節'], ['2026-09-25', '中秋節'], ['2026-09-28', '教師節'], ['2026-10-09', '國慶日補假'],
   ['2026-10-26', '光復節補假'], ['2026-12-25', '行憲紀念日'],
 ];
+// 2027 年（民國 116 年）行政機關放假日（平日部分，加上週末共 121 天，全年沒有補班日），來源：人事行政總處辦公日曆表
+const HOLIDAYS_2027 = [
+  ['2027-01-01', '元旦'], ['2027-02-04', '小年夜'], ['2027-02-05', '除夕'], ['2027-02-08', '春節'], ['2027-02-09', '春節補假'], ['2027-02-10', '春節補假'],
+  ['2027-03-01', '和平紀念日補假'], ['2027-04-05', '清明節'], ['2027-04-06', '兒童節補假'], ['2027-04-30', '勞動節補假'], ['2027-06-09', '端午節'], ['2027-09-15', '中秋節'],
+  ['2027-09-28', '教師節'], ['2027-10-11', '國慶日補假'], ['2027-10-25', '光復節'], ['2027-12-24', '行憲紀念日補假'], ['2027-12-31', '117年元旦補假'],
+];
+const HOLIDAYS_BY_YEAR = { 2026: HOLIDAYS_2026, 2027: HOLIDAYS_2027 };
 // ---------- 區域分配：鄉／村（115 年村名，依中選會村里資料） ----------
 const VILLAGES = {
   '台西鄉': ['台西', '海北', '海南', '海口', '溪頂', '牛厝', '泉州', '光華', '五榔', '山寮', '富琦', '永豐', '和豐', '蚊港', '五港'],
@@ -6714,7 +6721,7 @@ function HolidaysCard({ db, user, refresh }) {
   return html`<div class="card">
     <div class="bar"><h3 style="margin:0">假日日曆</h3><span class="sub">計算工作天時會跳過週末和這裡的日期；補班日會算成工作天</span><span class="grow"></span>
       <select class="inp" value=${year} onChange=${e => setYear(e.target.value)}>${[2025, 2026, 2027].map(y => html`<option value=${y}>${y - 1911}年</option>`)}</select>
-      ${year === '2026' && html`<button class="btn light" onClick=${() => add(HOLIDAYS_2026.map(([d, n]) => [d, '假日', n]))}>載入115年國定假日</button>`}</div>
+      ${HOLIDAYS_BY_YEAR[year] && html`<button class="btn light" onClick=${() => add(HOLIDAYS_BY_YEAR[year].map(([d, n]) => [d, '假日', n]))}>載入${+year - 1911}年國定假日</button>`}</div>
     <div class="bar"><${DateInput} value=${nd} onChange=${setNd} />
       <select class="inp" value=${kind} onChange=${e => setKind(e.target.value)}>${['颱風假', '假日', '補班'].map(k => html`<option value=${k}>${k}</option>`)}</select>
       <input class="inp" placeholder="說明（例：康芮颱風）" value=${name} onInput=${e => setName(e.target.value)} />
