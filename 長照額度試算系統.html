@@ -843,20 +843,32 @@ function quotaLevel(){
   if(!levelChanged()) return state.level;
   return state.newLevel>state.level ? state.newLevel : state.level; // 調升用新額度，調降用舊額度
 }
+// 計算某月 from～to 日之間，週一至五、週一至六各有幾天（未扣除國定假日）
+function weekdayText(y, m, from, to){
+  let five=0, six=0;
+  for(let i=from; i<=to; i++){
+    const w = new Date(y, m-1, i).getDay();
+    if(w>=1 && w<=5) five++;
+    if(w>=1) six++;
+  }
+  return `（一到五 ${five} 天／一到六 ${six} 天）`;
+}
 // 回傳本月要顯示的碼別區段
 function levelPeriods(){
   if(!levelChanged()) return [{level:state.level, label:'', tag:''}];
-  let before='評估日前', after='評估當日起', hasBefore=true;
+  let before='評估日前', after='評估當日起', hasBefore=true, beforeDays='', afterDays='';
   if(state.reassessDate){
     const [y,m,d] = state.reassessDate.split('-').map(Number);
     const last = new Date(y, m, 0).getDate();
     hasBefore = d>1;
-    before = `${m}/1～${m}/${d-1}（評估日前，共 ${d-1} 天）`;
-    after = `${m}/${d}～${m}/${last}（評估當日起，共 ${last-d+1} 天）`;
+    beforeDays = weekdayText(y, m, 1, d-1);
+    afterDays = weekdayText(y, m, d, last);
+    before = `${m}/1～${m}/${d-1}`;
+    after = `${m}/${d}～${m}/${last}`;
   }
   const list = [];
-  if(hasBefore) list.push({level:state.level, label:`${before}・原第${state.level}級碼別`, tag:'評估前'});
-  list.push({level:state.newLevel, label:`${after}・新第${state.newLevel}級碼別`, tag:'評估後'});
+  if(hasBefore) list.push({level:state.level, label:`${before}・原第${state.level}級碼別${beforeDays}`, tag:'評估前'});
+  list.push({level:state.newLevel, label:`${after}・新第${state.newLevel}級碼別${afterDays}`, tag:'評估後'});
   return list;
 }
 function renderReassessResult(){
