@@ -425,6 +425,19 @@
   .basic-card .prorate-box{border-top-color:#BFD3E6;}
   .basic-card .prorate-result{background:#fff;color:#2F5579;}
   .basic-card .prorate-result.warn{background:var(--red-soft);color:var(--red);}
+  /* 試算區：淡粉紅底，表格維持白底 */
+  .panel{background:#FDEBF3;border-color:#F0C4D7;}
+  nav.tabs{background:#F9DCE8;}
+  nav.tabs button:not(.active), .panel nav.subtabs button:not(.active), .panel .toggle-group button:not(.active){color:#75606A;}
+  .panel nav.subtabs button:not(.active), .panel .toggle-group{background:#fff;border-color:#F0D3DF;}
+  .panel .table-wrap{background:#fff;border-color:#F0D3DF;}
+  .panel .subhead{color:#75606A;}
+  .panel .note{background:#fff;color:#75606A;}
+  .bucket-summary .card, .pool-cards .p{background:#fff;border-color:#F0D3DF;}
+  .bucket-summary .card.remain{background:var(--c-blue-soft);border-color:#C5D6E8;}
+  .bucket-summary .card.owed{background:#F8CFE0;border-color:#E9A9C5;}
+  .bucket-summary .card.owed .v{color:#9C2F63;}
+  @media (max-width:600px){.panel .table-wrap{background:transparent;border:none;overflow:visible;} .panel tbody tr:not(.period-row){background:#fff;}}
 </style>
 </head>
 <body>
