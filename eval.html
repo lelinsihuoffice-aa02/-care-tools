@@ -3877,7 +3877,7 @@ function SummaryView({ db, month, user, refresh }) {
 </div></div>`;
       })}${list.length === 0 ? html`<div class="card empty">沒有符合的個案</div>` : ''}</div>` : html`
     <div class="tw"><table class="grid">
-      <thead><tr><th>編號</th><th>姓名</th><th>身分證</th><th>CMS</th><th>來源</th><th>${rocMonth(month)}觸發</th><th>核銷</th><th>照專評估</th><th>訪視</th><th>照專簽審</th><th>照會B</th><th>居服單位</th><th>狀態</th></tr></thead>
+      <thead><tr><th>編號</th><th>姓名</th><th>身分證</th><th>CMS</th><th>來源</th><th>${rocMonth(month)}觸發</th><th>核銷</th><th>照專評估</th><th>訪視</th><th>照專簽審</th><th>照會B</th><th title="B單位第一次提供服務日期（居服進場）；空白＝還沒填，不用追蹤的寫「僅…」或代碼">B單位首次服務</th><th>居服單位</th><th>狀態</th></tr></thead>
       <tbody>${list.map(c => {
         const e = evOf.get(c._id), x = epAt(db.info.get(c._id) || {}, month), t = trigOf(c), isAuto = !(e && normTrigger(e.trigger)) && !!t;
         const closed = x.close && x.close <= month, waiting = x.close && x.close < month;
@@ -3887,6 +3887,7 @@ function SummaryView({ db, month, user, refresh }) {
           <td>${t ? html`<span class=${'tag ' + (isNewTrigger(t) ? 't-new' : /結案/.test(t) ? 't-close' : isAuto ? 't-org' : 't-ev')} title=${isAuto ? '系統自動帶入' : ''}>${t}${isAuto ? '（自動）' : ''}</span>${/轉入/.test(t) ? html` <span class="tag t-close">${TRANSFER_FROM.includes(c.srcNote) ? c.srcNote : '轉入來源未選'}</span>` : ''}` : '-'}</td>
           <td>${feeCell(c)}</td>
           <td>${roc(latestOf(db, c, 'assess', month))}</td><td>${roc(latestOf(db, c, 'visit', month))}</td><td>${roc(latestOf(db, c, 'approve', month))}</td><td>${roc(latestOf(db, c, 'referB', month))}</td>
+          <td class=${parseDate(bFirstVal(db, c, month)) ? '' : 'sub'}>${bFirstCell(db, c, e, month)}</td>
           <td title=${(c.services || {}).home || ''}>${unitShort((c.services || {}).home, 'home', db.units)}</td>
           <td>${closed ? html`<span class="tag t-close">${rocMonth(x.close)}結案${waiting && !closedOffMonth(c) ? '（待補結案日期）' : ''}</span>` : ''}
             ${mk ? html`<div class="mkinfo">${markKindOf(t)}・缺：${miss.join('、')} <button class="btn sm light" onClick=${ev => setOff(c, true, ev)}>取消標記</button></div>` : wasOff ? html`<button class="btn sm gray" style="font-size:11px" onClick=${ev => setOff(c, false, ev)}>恢復標記</button>` : ''}</td></tr>`;
